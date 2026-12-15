@@ -15,6 +15,12 @@
 
 「启用模块」默认开启。设置通过 LSPosed 远程首选项保存，Android 17 的桌面会在下一次上岛时取得新配置。关闭「启用模块」或将「曲线来源」改成「HyperOS 原生」即可恢复系统动画。
 
+设置前端已用 Kotlin + Jetpack Compose + Miuix（`0.9.5-rc06`）重写为 **HyperOS 4（OS4）Glass 风格**，源码位于 `app/src/main/java/dev/island/iosanim/ui/`。界面使用渐进模糊的玻璃大标题顶栏、悬浮玻璃底栏（「主页」/「关于」两个独立页签）、玻璃图标按钮、玻璃下拉弹层与玻璃确认弹窗；运行时不支持 shader 时自动退回不透明材质。
+
+「主页」的状态卡展示 LSPosed 服务连接与当前配置概览；服务未连接时控件显示默认值并禁用。右上角的恢复按钮经确认后把九项写回默认值；「胶囊宽度」「胶囊高度」只在「收拢目标」为「iOS 胶囊」时显示，且高度不会超过宽度；「曲线来源」「收拢目标」「透明度」均为玻璃下拉选择。
+
+「关于」页展示版本与 MIT 许可；项目主页卡片带 GitHub 图标，点击卡片即可在浏览器打开 [Leaf-tk/HyperShifting](https://github.com/Leaf-tk/HyperShifting)。
+
 | 设置 | 默认值 | 作用 |
 | --- | --- | --- |
 | 曲线来源 | iOS 实测曲线 | 可切换到 iOS 弹簧拟合或 HyperOS 原生 |
@@ -36,7 +42,7 @@ Android 17 上，SystemUI 通过 `Home flight bridge installed` 报告桥接安�
 
 ## 重新生成与构建
 
-以下 PowerShell 命令在 `module` 目录运行。工程使用 Gradle Wrapper、Android SDK 37.2、NDK `30.0.16138531` 和 CMake `4.1.2`。
+以下 PowerShell 命令在 `module` 目录运行。工程使用 Gradle Wrapper、JDK 21、Android SDK 37.2、NDK `30.0.16138531` 和 CMake `4.1.2`。设置前端使用 Kotlin 2.5.0、Compose 与 Miuix，首次构建需要解析这些依赖。
 
 ```powershell
 python tools/gen_profile.py --check
