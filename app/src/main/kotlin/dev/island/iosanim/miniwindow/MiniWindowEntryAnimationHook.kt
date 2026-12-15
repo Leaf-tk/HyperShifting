@@ -134,7 +134,7 @@ internal class MiniWindowEntryAnimationHook private constructor(
             ) return@runCatching null
             val target = geometry { track -> values.destination(track.property) ?: Float.NaN }
             if (!target.valid) return@runCatching null
-            val duration = MiniWindowEntryMotion.FLIGHT_MS * IslandPrefs.readDurationScale(preferences, IslandPrefs.KEY_DESKTOP_DURATION_SCALE)
+            val duration = MiniWindowEntryMotion.FLIGHT_MS / IslandPrefs.readMiniWindowSpeed(preferences)
             val tuned = newConfig.newInstance(original)
             setObserver.invoke(tuned, getObserver.invoke(original))
             val clock = easeFactory.invoke(null, LINEAR, doubleArrayOf(duration.toDouble()))

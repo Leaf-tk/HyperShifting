@@ -1,10 +1,12 @@
 package dev.island.iosanim.ui
 
 import dev.island.iosanim.config.IslandPrefs
+import dev.island.iosanim.miniwindow.MiniWindowEntryMotion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class SettingsStateTest {
 
@@ -14,6 +16,7 @@ class SettingsStateTest {
         assertEquals(true, defaults.enabled)
         assertEquals(IslandPrefs.PROFILE_TABLE, defaults.profile)
         assertFalse(defaults.miniWindowEnabled)
+        assertEquals(1f, defaults.miniWindowSpeed, 1e-6f)
         assertEquals(1f, defaults.desktopDurationScale, 1e-6f)
         assertEquals(1f, defaults.islandDurationScale, 1e-6f)
         assertEquals(65f, defaults.seedPositionPercent, 1e-6f)
@@ -56,6 +59,7 @@ class SettingsStateTest {
                 IslandPrefs.KEY_ENABLED to false,
                 IslandPrefs.KEY_PROFILE to IslandPrefs.PROFILE_SPRING,
                 IslandPrefs.KEY_MINI_WINDOW_ENABLED to true,
+                IslandPrefs.KEY_MINI_WINDOW_SPEED to 1.5f,
                 IslandPrefs.KEY_DESKTOP_DURATION_SCALE to 1.5f,
                 IslandPrefs.KEY_ISLAND_DURATION_SCALE to 0.75f,
                 IslandPrefs.KEY_SEED_POSITION_PERCENT to 35f,
@@ -74,6 +78,7 @@ class SettingsStateTest {
                 enabled = false,
                 profile = IslandPrefs.PROFILE_SPRING,
                 miniWindowEnabled = true,
+                miniWindowSpeed = 1.5f,
                 desktopDurationScale = 1.5f,
                 islandDurationScale = 0.75f,
                 seedPositionPercent = 35f,
@@ -95,22 +100,26 @@ class SettingsStateTest {
         val low = SettingsSnapshot.fromValues(
             mapOf(
                 IslandPrefs.KEY_DESKTOP_DURATION_SCALE to 0.5f,
+                IslandPrefs.KEY_MINI_WINDOW_SPEED to 0.5f,
                 IslandPrefs.KEY_ISLAND_DURATION_SCALE to 2f,
                 IslandPrefs.KEY_SEED_POSITION_PERCENT to 10f,
                 IslandPrefs.KEY_HANDOFF_OFFSET_MS to 0f,
             ),
         )
         assertEquals(0.5f, low.desktopDurationScale, 1e-6f)
+        assertEquals(0.5f, low.miniWindowSpeed, 1e-6f)
         assertEquals(2f, low.islandDurationScale, 1e-6f)
         assertEquals(10f, low.seedPositionPercent, 1e-6f)
         assertEquals(0f, low.handoffOffsetMs, 1e-6f)
 
         val high = SettingsSnapshot.fromValues(
             mapOf(
+                IslandPrefs.KEY_MINI_WINDOW_SPEED to 2f,
                 IslandPrefs.KEY_SEED_POSITION_PERCENT to 90f,
                 IslandPrefs.KEY_HANDOFF_OFFSET_MS to 300f,
             ),
         )
+        assertEquals(2f, high.miniWindowSpeed, 1e-6f)
         assertEquals(90f, high.seedPositionPercent, 1e-6f)
         assertEquals(300f, high.handoffOffsetMs, 1e-6f)
     }
@@ -122,6 +131,7 @@ class SettingsStateTest {
                 IslandPrefs.KEY_ENABLED to "true",
                 IslandPrefs.KEY_PROFILE to 3,
                 IslandPrefs.KEY_MINI_WINDOW_ENABLED to 1,
+                IslandPrefs.KEY_MINI_WINDOW_SPEED to 9f,
                 IslandPrefs.KEY_DESKTOP_DURATION_SCALE to Float.NaN,
                 IslandPrefs.KEY_ISLAND_DURATION_SCALE to 3f,
                 IslandPrefs.KEY_SEED_POSITION_PERCENT to 5f,
@@ -153,12 +163,16 @@ class SettingsStateTest {
         assertEquals(90f, SettingsSpec.snap(95f, SettingsSpec.SeedPositionRange, SettingsSpec.SeedPositionStep), 1e-4f)
         assertEquals(110f, SettingsSpec.snap(112f, SettingsSpec.HandoffOffsetRange, SettingsSpec.HandoffOffsetStep), 1e-4f)
         assertEquals(300f, SettingsSpec.snap(999f, SettingsSpec.HandoffOffsetRange, SettingsSpec.HandoffOffsetStep), 1e-4f)
+        assertEquals(0.5f, SettingsSpec.snap(Float.NaN, SettingsSpec.MiniWindowSpeedRange, SettingsSpec.MiniWindowSpeedStep), 1e-6f)
+        assertEquals(1.35f, SettingsSpec.snap(1.33f, SettingsSpec.MiniWindowSpeedRange, SettingsSpec.MiniWindowSpeedStep), 1e-4f)
+        assertEquals(2f, SettingsSpec.snap(9f, SettingsSpec.MiniWindowSpeedRange, SettingsSpec.MiniWindowSpeedStep), 1e-6f)
     }
 
     @Test
     fun sliderTicksEqualTheIntervalCountMinusOne() {
         // Miuix counts intermediate ticks: N steps produce N + 1 intervals.
         assertEquals(30, SettingsSpec.DurationSteps + 1)
+        assertEquals(30, SettingsSpec.MiniWindowSpeedSteps + 1)
         assertEquals(40, SettingsSpec.BlurSteps + 1)
         assertEquals(160, SettingsSpec.PillWidthSteps + 1)
         assertEquals(60, SettingsSpec.PillHeightSteps + 1)
@@ -176,6 +190,13 @@ class SettingsStateTest {
         assertEquals("134", SettingsSpec.format(134f))
         assertEquals("65", SettingsSpec.format(65f))
         assertEquals("120", SettingsSpec.format(120f))
+    }
+
+    @Test
+    fun miniWindowSpeedSetsTheFlightDuration() {
+        assertEquals(333, (MiniWindowEntryMotion.FLIGHT_MS / 1f).roundToInt())
+        assertEquals(167, (MiniWindowEntryMotion.FLIGHT_MS / 2f).roundToInt())
+        assertEquals(666, (MiniWindowEntryMotion.FLIGHT_MS / 0.5f).roundToInt())
     }
 
     private fun defaultsIndexValid(value: Int, indices: IntRange): Boolean = value in indices

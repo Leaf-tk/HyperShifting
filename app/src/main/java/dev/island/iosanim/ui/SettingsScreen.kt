@@ -1,6 +1,11 @@
 package dev.island.iosanim.ui
 
 import android.os.Build
+import androidx.compose.animation.CapturedAnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,9 +31,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.island.iosanim.BuildConfig
 import dev.island.iosanim.config.IslandPrefs
+import dev.island.iosanim.miniwindow.MiniWindowEntryMotion
+import top.yukonga.miuix.kmp.anim.folmeSpring
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -51,6 +59,7 @@ import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import kotlin.math.roundToInt
 
 // Semantic status palette for the active-module banner (the Miuix scheme has no success role).
 private val StatusActiveAccent = Color(0xFF6ACF73)
@@ -65,6 +74,8 @@ internal class SettingsActions(
     val onEnabledChange: (Boolean) -> Unit,
     val onProfileChange: (Int) -> Unit,
     val onMiniWindowChange: (Boolean) -> Unit,
+    val onMiniWindowSpeedChange: (Float) -> Unit,
+    val onMiniWindowSpeedChangeFinished: () -> Unit,
     val onIslandHorizontalFollowChange: (Boolean) -> Unit,
     val onDesktopDurationChange: (Float) -> Unit,
     val onDesktopDurationChangeFinished: () -> Unit,
@@ -275,6 +286,31 @@ private fun AnimationSection(
                 summary = miniWindowSummary,
                 enabled = editable && snapshot.miniWindowAvailable,
             )
+            CapturedAnimatedVisibility(
+                visible = snapshot.miniWindowEnabled,
+                enter = expandVertically(
+                    animationSpec = folmeSpring<IntSize>(damping = 1f, response = 0.3f),
+                ) + fadeIn(),
+                exit = shrinkVertically(
+                    animationSpec = folmeSpring<IntSize>(damping = 1f, response = 0.25f),
+                ) + fadeOut(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    PreferenceDivider()
+                    SliderPreference(
+                        value = snapshot.miniWindowSpeed,
+                        onValueChange = actions.onMiniWindowSpeedChange,
+                        title = "小窗上岛动画速率",
+                        summary = "数值越大动画越快；当前全程约 " +
+                            "${(MiniWindowEntryMotion.FLIGHT_MS / snapshot.miniWindowSpeed).roundToInt()} ms。",
+                        valueText = "${SettingsSpec.format(snapshot.miniWindowSpeed)}×",
+                        enabled = editable && snapshot.miniWindowAvailable,
+                        valueRange = SettingsSpec.MiniWindowSpeedRange,
+                        steps = SettingsSpec.MiniWindowSpeedSteps,
+                        onValueChangeFinished = actions.onMiniWindowSpeedChangeFinished,
+                    )
+                }
+            }
         }
         PreferenceDivider()
         SwitchPreference(
@@ -497,7 +533,11 @@ private fun animationSummary(snapshot: SettingsSnapshot, connected: Boolean): St
         "HyperOS 原生收拢"
     }
     val source = if (connected) "" else "默认值 · "
-    val miniWindow = if (snapshot.miniWindowEnabled && snapshot.miniWindowAvailable) " · 小窗上岛" else ""
+    val miniWindow = if (snapshot.miniWindowEnabled && snapshot.miniWindowAvailable) {
+        " · 小窗上岛 ${SettingsSpec.format(snapshot.miniWindowSpeed)}×"
+    } else {
+        ""
+    }
     return "$source$profile · 桌面 ${SettingsSpec.format(snapshot.desktopDurationScale)}× / " +
         "岛内 ${SettingsSpec.format(snapshot.islandDurationScale)}× · $target$miniWindow"
 }

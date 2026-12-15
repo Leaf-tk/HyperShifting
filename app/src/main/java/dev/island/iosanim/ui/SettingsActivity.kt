@@ -106,6 +106,8 @@ class SettingsActivity : ComponentActivity(), ModuleApplication.ServiceListener 
         onEnabledChange = ::setEnabled,
         onProfileChange = ::setProfile,
         onMiniWindowChange = ::setMiniWindowEnabled,
+        onMiniWindowSpeedChange = ::changeMiniWindowSpeed,
+        onMiniWindowSpeedChangeFinished = ::finishMiniWindowSpeed,
         onIslandHorizontalFollowChange = ::setIslandHorizontalFollow,
         onDesktopDurationChange = ::changeDesktopDuration,
         onDesktopDurationChangeFinished = ::finishDesktopDuration,
@@ -173,6 +175,20 @@ class SettingsActivity : ComponentActivity(), ModuleApplication.ServiceListener 
 
     // Sliders update the snapshot on every tick for a live value label, but only write the
     // remote preference once the gesture (or keyboard step) finishes, like the old SeekBar.
+    private fun changeMiniWindowSpeed(value: Float) {
+        if (!editable) return
+        snapshot = snapshot.copy(
+            miniWindowSpeed = SettingsSpec.snap(
+                value,
+                SettingsSpec.MiniWindowSpeedRange,
+                SettingsSpec.MiniWindowSpeedStep,
+            ),
+        )
+    }
+
+    private fun finishMiniWindowSpeed() =
+        persistFloat(IslandPrefs.KEY_MINI_WINDOW_SPEED, snapshot.miniWindowSpeed)
+
     private fun changeDesktopDuration(value: Float) {
         if (!editable) return
         snapshot = snapshot.copy(
@@ -288,6 +304,7 @@ class SettingsActivity : ComponentActivity(), ModuleApplication.ServiceListener 
             .putBoolean(IslandPrefs.KEY_ENABLED, defaults.enabled)
             .putInt(IslandPrefs.KEY_PROFILE, defaults.profile)
             .putBoolean(IslandPrefs.KEY_MINI_WINDOW_ENABLED, defaults.miniWindowEnabled)
+            .putFloat(IslandPrefs.KEY_MINI_WINDOW_SPEED, defaults.miniWindowSpeed)
             .putFloat(IslandPrefs.KEY_DESKTOP_DURATION_SCALE, defaults.desktopDurationScale)
             .putFloat(IslandPrefs.KEY_ISLAND_DURATION_SCALE, defaults.islandDurationScale)
             .putFloat(IslandPrefs.KEY_SEED_POSITION_PERCENT, defaults.seedPositionPercent)

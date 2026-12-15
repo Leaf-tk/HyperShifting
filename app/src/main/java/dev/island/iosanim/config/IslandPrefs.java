@@ -19,6 +19,11 @@ public final class IslandPrefs {
     public static final int DEFAULT_PROFILE = PROFILE_TABLE;
     public static final String KEY_MINI_WINDOW_ENABLED = "mini_window_enabled";
     public static final boolean DEFAULT_MINI_WINDOW_ENABLED = false;
+    /** Speed multiplier for the mini-window entry animation; larger is faster. */
+    public static final String KEY_MINI_WINDOW_SPEED = "mini_window_speed";
+    public static final float DEFAULT_MINI_WINDOW_SPEED = 1.0f;
+    public static final float MIN_MINI_WINDOW_SPEED = 0.5f;
+    public static final float MAX_MINI_WINDOW_SPEED = 2.0f;
 
     // The original setting follows the app window. Island motion starts at its own default.
     public static final String KEY_DESKTOP_DURATION_SCALE = "duration_scale";
@@ -85,6 +90,13 @@ public final class IslandPrefs {
         float scale = preferences == null ? DEFAULT_DURATION_SCALE
                 : preferences.getFloat(key, DEFAULT_DURATION_SCALE);
         return scale >= 0.5f && scale <= 2f ? scale : DEFAULT_DURATION_SCALE;
+    }
+
+    public static float readMiniWindowSpeed(SharedPreferences preferences) {
+        float speed = preferences == null ? DEFAULT_MINI_WINDOW_SPEED
+                : preferences.getFloat(KEY_MINI_WINDOW_SPEED, DEFAULT_MINI_WINDOW_SPEED);
+        return speed >= MIN_MINI_WINDOW_SPEED && speed <= MAX_MINI_WINDOW_SPEED
+                ? speed : DEFAULT_MINI_WINDOW_SPEED;
     }
 
     public static int readHandoffDelayMs(SharedPreferences preferences) {

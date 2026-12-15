@@ -48,4 +48,21 @@ public final class IslandPrefsTest {
         values.put(IslandPrefs.KEY_ENABLED, false);
         assertFalse(IslandPrefs.miniWindowEnabled(prefs));
     }
+
+    @Test
+    public void miniWindowSpeedDefaultsAndRejectsOutOfRange() {
+        Map<String, Object> values = new HashMap<>();
+        SharedPreferences prefs = (SharedPreferences) Proxy.newProxyInstance(
+                SharedPreferences.class.getClassLoader(), new Class<?>[]{SharedPreferences.class},
+                (proxy, method, args) -> values.getOrDefault((String) args[0], args[1]));
+
+        assertEquals(1f, IslandPrefs.readMiniWindowSpeed(null), 0f);
+        assertEquals(1f, IslandPrefs.readMiniWindowSpeed(prefs), 0f);
+        values.put(IslandPrefs.KEY_MINI_WINDOW_SPEED, 1.5f);
+        assertEquals(1.5f, IslandPrefs.readMiniWindowSpeed(prefs), 0f);
+        values.put(IslandPrefs.KEY_MINI_WINDOW_SPEED, 2.5f);
+        assertEquals(1f, IslandPrefs.readMiniWindowSpeed(prefs), 0f);
+        values.put(IslandPrefs.KEY_MINI_WINDOW_SPEED, 0.1f);
+        assertEquals(1f, IslandPrefs.readMiniWindowSpeed(prefs), 0f);
+    }
 }

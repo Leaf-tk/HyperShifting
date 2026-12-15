@@ -29,6 +29,7 @@ internal data class SettingsSnapshot(
     val enabled: Boolean,
     val profile: Int,
     val miniWindowEnabled: Boolean,
+    val miniWindowSpeed: Float,
     val desktopDurationScale: Float,
     val islandDurationScale: Float,
     val seedPositionPercent: Float,
@@ -52,6 +53,7 @@ internal data class SettingsSnapshot(
                 enabled = IslandPrefs.DEFAULT_ENABLED,
                 profile = IslandPrefs.DEFAULT_PROFILE,
                 miniWindowEnabled = IslandPrefs.DEFAULT_MINI_WINDOW_ENABLED,
+                miniWindowSpeed = IslandPrefs.DEFAULT_MINI_WINDOW_SPEED,
                 desktopDurationScale = IslandPrefs.DEFAULT_DURATION_SCALE,
                 islandDurationScale = IslandPrefs.DEFAULT_DURATION_SCALE,
                 seedPositionPercent = IslandPrefs.DEFAULT_SEED_POSITION_PERCENT.toFloat(),
@@ -85,6 +87,9 @@ internal data class SettingsSnapshot(
                     ?.takeIf { it in SettingsSpec.ProfileLabels.indices } ?: defaults.profile,
                 miniWindowEnabled = values[IslandPrefs.KEY_MINI_WINDOW_ENABLED] as? Boolean
                     ?: defaults.miniWindowEnabled,
+                miniWindowSpeed = (values[IslandPrefs.KEY_MINI_WINDOW_SPEED] as? Float)
+                    ?.takeIf { it.isFinite() && it in SettingsSpec.MiniWindowSpeedRange }
+                    ?: defaults.miniWindowSpeed,
                 desktopDurationScale = (values[IslandPrefs.KEY_DESKTOP_DURATION_SCALE] as? Float)
                     ?.takeIf { it.isFinite() && it in SettingsSpec.DurationRange }
                     ?: defaults.desktopDurationScale,
@@ -129,6 +134,12 @@ internal object SettingsSpec {
 
     /** Miuix steps are the intermediate ticks; 29 ticks split the range into 30 intervals. */
     const val DurationSteps = 29
+
+    /** Speed multiplier for the mini-window entry; larger is faster. */
+    val MiniWindowSpeedRange =
+        IslandPrefs.MIN_MINI_WINDOW_SPEED..IslandPrefs.MAX_MINI_WINDOW_SPEED
+    const val MiniWindowSpeedStep = 0.05f
+    const val MiniWindowSpeedSteps = 29
 
     val BlurRange = 0f..IslandPrefs.MAX_INITIAL_BLUR
     const val BlurStep = 5f
