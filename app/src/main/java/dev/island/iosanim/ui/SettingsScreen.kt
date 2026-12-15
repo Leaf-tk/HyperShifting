@@ -1,5 +1,6 @@
 package dev.island.iosanim.ui
 
+import android.os.Build
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,8 +64,16 @@ private val StatusActiveContentDark = Color(0xFFE9F7EC)
 internal class SettingsActions(
     val onEnabledChange: (Boolean) -> Unit,
     val onProfileChange: (Int) -> Unit,
-    val onDurationChange: (Float) -> Unit,
-    val onDurationChangeFinished: () -> Unit,
+    val onMiniWindowChange: (Boolean) -> Unit,
+    val onIslandHorizontalFollowChange: (Boolean) -> Unit,
+    val onDesktopDurationChange: (Float) -> Unit,
+    val onDesktopDurationChangeFinished: () -> Unit,
+    val onIslandDurationChange: (Float) -> Unit,
+    val onIslandDurationChangeFinished: () -> Unit,
+    val onSeedPositionChange: (Float) -> Unit,
+    val onSeedPositionChangeFinished: () -> Unit,
+    val onHandoffOffsetChange: (Float) -> Unit,
+    val onHandoffOffsetChangeFinished: () -> Unit,
     val onBlurChange: (Float) -> Unit,
     val onBlurChangeFinished: () -> Unit,
     val onTargetModeChange: (Int) -> Unit,
@@ -109,6 +118,7 @@ internal fun SettingsContent(
         item(key = "status") { StatusSection(status) }
         item(key = "overview") { OverviewSection(snapshot, status is ServiceStatus.Connected) }
         item(key = "animation") { AnimationSection(snapshot, editable, actions, backdrop) }
+        item(key = "timing") { TimingSection(snapshot, editable, actions) }
         item(key = "appearance") { AppearanceSection(snapshot, editable, actions, backdrop) }
         item(key = "diagnostics") { DiagnosticsSection(snapshot, editable, actions) }
         item(key = "tips") { TipsSection() }
@@ -250,17 +260,29 @@ private fun AnimationSection(
             enabled = editable,
             summary = profileSummary(snapshot.profile),
         )
+        if (Build.VERSION.SDK_INT >= 37) {
+            PreferenceDivider()
+            val miniWindowSummary = when {
+                !snapshot.enabled -> "需先启用模块"
+                !IslandPrefs.supportsMiniWindowProfile(snapshot.profile) ->
+                    "仅 iOS 实测曲线或弹簧拟合可用"
+                else -> "自由小窗返回时也套用上岛收拢动画，默认关闭"
+            }
+            SwitchPreference(
+                checked = snapshot.miniWindowEnabled,
+                onCheckedChange = actions.onMiniWindowChange,
+                title = "小窗上岛动画",
+                summary = miniWindowSummary,
+                enabled = editable && snapshot.miniWindowAvailable,
+            )
+        }
         PreferenceDivider()
-        SliderPreference(
-            value = snapshot.durationScale,
-            onValueChange = actions.onDurationChange,
-            title = "时长倍率",
-            summary = "以 333 ms 为基准缩放；接管时窗口已缩小会缩短剩余时间。",
-            valueText = "${SettingsSpec.format(snapshot.durationScale)}×",
+        SwitchPreference(
+            checked = snapshot.islandHorizontalFollow,
+            onCheckedChange = actions.onIslandHorizontalFollowChange,
+            title = "岛横向跟手",
+            summary = "上岛种子与回弹跟随横向手势位移；关闭后只做纵向动画。",
             enabled = editable,
-            valueRange = SettingsSpec.DurationRange,
-            steps = SettingsSpec.DurationSteps,
-            onValueChangeFinished = actions.onDurationChangeFinished,
         )
         PreferenceDivider()
         SliderPreference(
@@ -273,6 +295,63 @@ private fun AnimationSection(
             valueRange = SettingsSpec.BlurRange,
             steps = SettingsSpec.BlurSteps,
             onValueChangeFinished = actions.onBlurChangeFinished,
+        )
+    }
+}
+
+@Composable
+private fun TimingSection(
+    snapshot: SettingsSnapshot,
+    editable: Boolean,
+    actions: SettingsActions,
+) {
+    SettingsSection(title = "时序调节") {
+        SliderPreference(
+            value = snapshot.desktopDurationScale,
+            onValueChange = actions.onDesktopDurationChange,
+            title = "桌面收拢时长倍率",
+            summary = "缩放桌面应用窗口的收拢时长；以 333 ms 为基准，接管时窗口已缩小会缩短剩余时间。",
+            valueText = "${SettingsSpec.format(snapshot.desktopDurationScale)}×",
+            enabled = editable,
+            valueRange = SettingsSpec.DurationRange,
+            steps = SettingsSpec.DurationSteps,
+            onValueChangeFinished = actions.onDesktopDurationChangeFinished,
+        )
+        PreferenceDivider()
+        SliderPreference(
+            value = snapshot.islandDurationScale,
+            onValueChange = actions.onIslandDurationChange,
+            title = "岛内动画时长倍率",
+            summary = "独立缩放上岛后的岛内动画，不影响桌面收拢时长。",
+            valueText = "${SettingsSpec.format(snapshot.islandDurationScale)}×",
+            enabled = editable,
+            valueRange = SettingsSpec.DurationRange,
+            steps = SettingsSpec.DurationSteps,
+            onValueChangeFinished = actions.onIslandDurationChangeFinished,
+        )
+        PreferenceDivider()
+        SliderPreference(
+            value = snapshot.seedPositionPercent,
+            onValueChange = actions.onSeedPositionChange,
+            title = "上岛动画触发位置（越小越早）",
+            summary = "岛内动画在桌面收拢进度中的起始位置；默认 65%，范围 10%–90%。",
+            valueText = "${SettingsSpec.format(snapshot.seedPositionPercent)}%",
+            enabled = editable,
+            valueRange = SettingsSpec.SeedPositionRange,
+            steps = SettingsSpec.SeedPositionSteps,
+            onValueChangeFinished = actions.onSeedPositionChangeFinished,
+        )
+        PreferenceDivider()
+        SliderPreference(
+            value = snapshot.handoffOffsetMs,
+            onValueChange = actions.onHandoffOffsetChange,
+            title = "上岛触发后的延迟",
+            summary = "上岛触发后延后岛内动画交接的时间；0 ms 表示立即开始。",
+            valueText = "${SettingsSpec.format(snapshot.handoffOffsetMs)} ms",
+            enabled = editable,
+            valueRange = SettingsSpec.HandoffOffsetRange,
+            steps = SettingsSpec.HandoffOffsetSteps,
+            onValueChangeFinished = actions.onHandoffOffsetChangeFinished,
         )
     }
 }
@@ -418,7 +497,9 @@ private fun animationSummary(snapshot: SettingsSnapshot, connected: Boolean): St
         "HyperOS 原生收拢"
     }
     val source = if (connected) "" else "默认值 · "
-    return "$source$profile · 时长 ${SettingsSpec.format(snapshot.durationScale)}× · $target"
+    val miniWindow = if (snapshot.miniWindowEnabled && snapshot.miniWindowAvailable) " · 小窗上岛" else ""
+    return "$source$profile · 桌面 ${SettingsSpec.format(snapshot.desktopDurationScale)}× / " +
+        "岛内 ${SettingsSpec.format(snapshot.islandDurationScale)}× · $target$miniWindow"
 }
 
 private fun profileSummary(profile: Int): String = when (profile) {

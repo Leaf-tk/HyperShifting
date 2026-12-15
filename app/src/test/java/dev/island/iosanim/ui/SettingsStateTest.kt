@@ -2,6 +2,7 @@ package dev.island.iosanim.ui
 
 import dev.island.iosanim.config.IslandPrefs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,7 +13,12 @@ class SettingsStateTest {
         val defaults = SettingsSnapshot.Defaults
         assertEquals(true, defaults.enabled)
         assertEquals(IslandPrefs.PROFILE_TABLE, defaults.profile)
-        assertEquals(1f, defaults.durationScale, 1e-6f)
+        assertFalse(defaults.miniWindowEnabled)
+        assertEquals(1f, defaults.desktopDurationScale, 1e-6f)
+        assertEquals(1f, defaults.islandDurationScale, 1e-6f)
+        assertEquals(65f, defaults.seedPositionPercent, 1e-6f)
+        assertEquals(0f, defaults.handoffOffsetMs, 1e-6f)
+        assertTrue(defaults.islandHorizontalFollow)
         assertEquals(100f, defaults.initialBlur, 1e-6f)
         assertEquals(IslandPrefs.TARGET_NATIVE, defaults.targetMode)
         assertEquals(134f, defaults.pillWidthDp, 1e-4f)
@@ -20,6 +26,17 @@ class SettingsStateTest {
         assertEquals(IslandPrefs.ALPHA_IOS, defaults.alphaMode)
         assertEquals(true, defaults.logging)
         assertEquals(defaults, SettingsSnapshot.from(null))
+    }
+
+    @Test
+    fun miniWindowAvailabilityFollowsModuleAndProfile() {
+        val defaults = SettingsSnapshot.Defaults
+        assertTrue(defaults.miniWindowAvailable)
+        assertTrue(defaults.copy(profile = IslandPrefs.PROFILE_SPRING).miniWindowAvailable)
+        assertFalse(defaults.copy(profile = IslandPrefs.PROFILE_NATIVE).miniWindowAvailable)
+        assertFalse(defaults.copy(enabled = false).miniWindowAvailable)
+        assertFalse(defaults.copy(enabled = false).miniWindowEnabled)
+        assertTrue(defaults.copy(miniWindowEnabled = true).miniWindowEnabled)
     }
 
     @Test
@@ -38,7 +55,12 @@ class SettingsStateTest {
             mapOf(
                 IslandPrefs.KEY_ENABLED to false,
                 IslandPrefs.KEY_PROFILE to IslandPrefs.PROFILE_SPRING,
-                IslandPrefs.KEY_DURATION_SCALE to 1.5f,
+                IslandPrefs.KEY_MINI_WINDOW_ENABLED to true,
+                IslandPrefs.KEY_DESKTOP_DURATION_SCALE to 1.5f,
+                IslandPrefs.KEY_ISLAND_DURATION_SCALE to 0.75f,
+                IslandPrefs.KEY_SEED_POSITION_PERCENT to 35f,
+                IslandPrefs.KEY_HANDOFF_OFFSET_MS to 120f,
+                IslandPrefs.KEY_ISLAND_HORIZONTAL_FOLLOW to false,
                 IslandPrefs.KEY_INITIAL_BLUR to 50f,
                 IslandPrefs.KEY_TARGET_MODE to IslandPrefs.TARGET_IOS_PILL,
                 IslandPrefs.KEY_PILL_WIDTH_DP to 150f,
@@ -51,7 +73,12 @@ class SettingsStateTest {
             SettingsSnapshot(
                 enabled = false,
                 profile = IslandPrefs.PROFILE_SPRING,
-                durationScale = 1.5f,
+                miniWindowEnabled = true,
+                desktopDurationScale = 1.5f,
+                islandDurationScale = 0.75f,
+                seedPositionPercent = 35f,
+                handoffOffsetMs = 120f,
+                islandHorizontalFollow = false,
                 initialBlur = 50f,
                 targetMode = IslandPrefs.TARGET_IOS_PILL,
                 pillWidthDp = 150f,
@@ -64,12 +91,42 @@ class SettingsStateTest {
     }
 
     @Test
+    fun newRangesAcceptTheirInclusiveEndpoints() {
+        val low = SettingsSnapshot.fromValues(
+            mapOf(
+                IslandPrefs.KEY_DESKTOP_DURATION_SCALE to 0.5f,
+                IslandPrefs.KEY_ISLAND_DURATION_SCALE to 2f,
+                IslandPrefs.KEY_SEED_POSITION_PERCENT to 10f,
+                IslandPrefs.KEY_HANDOFF_OFFSET_MS to 0f,
+            ),
+        )
+        assertEquals(0.5f, low.desktopDurationScale, 1e-6f)
+        assertEquals(2f, low.islandDurationScale, 1e-6f)
+        assertEquals(10f, low.seedPositionPercent, 1e-6f)
+        assertEquals(0f, low.handoffOffsetMs, 1e-6f)
+
+        val high = SettingsSnapshot.fromValues(
+            mapOf(
+                IslandPrefs.KEY_SEED_POSITION_PERCENT to 90f,
+                IslandPrefs.KEY_HANDOFF_OFFSET_MS to 300f,
+            ),
+        )
+        assertEquals(90f, high.seedPositionPercent, 1e-6f)
+        assertEquals(300f, high.handoffOffsetMs, 1e-6f)
+    }
+
+    @Test
     fun mistypedAndOutOfRangeValuesFallBackToDefaults() {
         val snapshot = SettingsSnapshot.fromValues(
             mapOf(
                 IslandPrefs.KEY_ENABLED to "true",
                 IslandPrefs.KEY_PROFILE to 3,
-                IslandPrefs.KEY_DURATION_SCALE to Float.NaN,
+                IslandPrefs.KEY_MINI_WINDOW_ENABLED to 1,
+                IslandPrefs.KEY_DESKTOP_DURATION_SCALE to Float.NaN,
+                IslandPrefs.KEY_ISLAND_DURATION_SCALE to 3f,
+                IslandPrefs.KEY_SEED_POSITION_PERCENT to 5f,
+                IslandPrefs.KEY_HANDOFF_OFFSET_MS to 301f,
+                IslandPrefs.KEY_ISLAND_HORIZONTAL_FOLLOW to "true",
                 IslandPrefs.KEY_INITIAL_BLUR to 900f,
                 IslandPrefs.KEY_TARGET_MODE to -1,
                 IslandPrefs.KEY_PILL_WIDTH_DP to 5f,
@@ -92,6 +149,10 @@ class SettingsStateTest {
         assertEquals(0f, SettingsSpec.snap(-10f, SettingsSpec.BlurRange, SettingsSpec.BlurStep), 1e-6f)
         assertEquals(37f, SettingsSpec.snap(36.67f, SettingsSpec.PillHeightRange, 1f), 1e-4f)
         assertEquals(134f, SettingsSpec.snap(134f, SettingsSpec.PillWidthRange, 1f), 1e-4f)
+        assertEquals(15f, SettingsSpec.snap(13f, SettingsSpec.SeedPositionRange, SettingsSpec.SeedPositionStep), 1e-4f)
+        assertEquals(90f, SettingsSpec.snap(95f, SettingsSpec.SeedPositionRange, SettingsSpec.SeedPositionStep), 1e-4f)
+        assertEquals(110f, SettingsSpec.snap(112f, SettingsSpec.HandoffOffsetRange, SettingsSpec.HandoffOffsetStep), 1e-4f)
+        assertEquals(300f, SettingsSpec.snap(999f, SettingsSpec.HandoffOffsetRange, SettingsSpec.HandoffOffsetStep), 1e-4f)
     }
 
     @Test
@@ -101,6 +162,8 @@ class SettingsStateTest {
         assertEquals(40, SettingsSpec.BlurSteps + 1)
         assertEquals(160, SettingsSpec.PillWidthSteps + 1)
         assertEquals(60, SettingsSpec.PillHeightSteps + 1)
+        assertEquals(16, SettingsSpec.SeedPositionSteps + 1)
+        assertEquals(60, SettingsSpec.HandoffOffsetSteps + 1)
     }
 
     @Test
@@ -111,6 +174,8 @@ class SettingsStateTest {
         assertEquals("100", SettingsSpec.format(100f))
         assertEquals("36.67", SettingsSpec.format(36.67f))
         assertEquals("134", SettingsSpec.format(134f))
+        assertEquals("65", SettingsSpec.format(65f))
+        assertEquals("120", SettingsSpec.format(120f))
     }
 
     private fun defaultsIndexValid(value: Int, indices: IntRange): Boolean = value in indices

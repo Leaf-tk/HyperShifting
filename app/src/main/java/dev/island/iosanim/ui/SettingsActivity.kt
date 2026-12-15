@@ -105,8 +105,16 @@ class SettingsActivity : ComponentActivity(), ModuleApplication.ServiceListener 
     private fun createActions(): SettingsActions = SettingsActions(
         onEnabledChange = ::setEnabled,
         onProfileChange = ::setProfile,
-        onDurationChange = ::changeDuration,
-        onDurationChangeFinished = ::finishDuration,
+        onMiniWindowChange = ::setMiniWindowEnabled,
+        onIslandHorizontalFollowChange = ::setIslandHorizontalFollow,
+        onDesktopDurationChange = ::changeDesktopDuration,
+        onDesktopDurationChangeFinished = ::finishDesktopDuration,
+        onIslandDurationChange = ::changeIslandDuration,
+        onIslandDurationChangeFinished = ::finishIslandDuration,
+        onSeedPositionChange = ::changeSeedPosition,
+        onSeedPositionChangeFinished = ::finishSeedPosition,
+        onHandoffOffsetChange = ::changeHandoffOffset,
+        onHandoffOffsetChangeFinished = ::finishHandoffOffset,
         onBlurChange = ::changeBlur,
         onBlurChangeFinished = ::finishBlur,
         onTargetModeChange = ::setTargetMode,
@@ -132,6 +140,16 @@ class SettingsActivity : ComponentActivity(), ModuleApplication.ServiceListener 
         )
     }
 
+    private fun setMiniWindowEnabled(value: Boolean) = mutate(
+        write = { putBoolean(IslandPrefs.KEY_MINI_WINDOW_ENABLED, value) },
+        next = { it.copy(miniWindowEnabled = value) },
+    )
+
+    private fun setIslandHorizontalFollow(value: Boolean) = mutate(
+        write = { putBoolean(IslandPrefs.KEY_ISLAND_HORIZONTAL_FOLLOW, value) },
+        next = { it.copy(islandHorizontalFollow = value) },
+    )
+
     private fun setTargetMode(value: Int) {
         if (value !in SettingsSpec.TargetLabels.indices) return
         mutate(
@@ -155,14 +173,53 @@ class SettingsActivity : ComponentActivity(), ModuleApplication.ServiceListener 
 
     // Sliders update the snapshot on every tick for a live value label, but only write the
     // remote preference once the gesture (or keyboard step) finishes, like the old SeekBar.
-    private fun changeDuration(value: Float) {
+    private fun changeDesktopDuration(value: Float) {
         if (!editable) return
         snapshot = snapshot.copy(
-            durationScale = SettingsSpec.snap(value, SettingsSpec.DurationRange, SettingsSpec.DurationStep),
+            desktopDurationScale = SettingsSpec.snap(value, SettingsSpec.DurationRange, SettingsSpec.DurationStep),
         )
     }
 
-    private fun finishDuration() = persistFloat(IslandPrefs.KEY_DURATION_SCALE, snapshot.durationScale)
+    private fun finishDesktopDuration() =
+        persistFloat(IslandPrefs.KEY_DESKTOP_DURATION_SCALE, snapshot.desktopDurationScale)
+
+    private fun changeIslandDuration(value: Float) {
+        if (!editable) return
+        snapshot = snapshot.copy(
+            islandDurationScale = SettingsSpec.snap(value, SettingsSpec.DurationRange, SettingsSpec.DurationStep),
+        )
+    }
+
+    private fun finishIslandDuration() =
+        persistFloat(IslandPrefs.KEY_ISLAND_DURATION_SCALE, snapshot.islandDurationScale)
+
+    private fun changeSeedPosition(value: Float) {
+        if (!editable) return
+        snapshot = snapshot.copy(
+            seedPositionPercent = SettingsSpec.snap(
+                value,
+                SettingsSpec.SeedPositionRange,
+                SettingsSpec.SeedPositionStep,
+            ),
+        )
+    }
+
+    private fun finishSeedPosition() =
+        persistFloat(IslandPrefs.KEY_SEED_POSITION_PERCENT, snapshot.seedPositionPercent)
+
+    private fun changeHandoffOffset(value: Float) {
+        if (!editable) return
+        snapshot = snapshot.copy(
+            handoffOffsetMs = SettingsSpec.snap(
+                value,
+                SettingsSpec.HandoffOffsetRange,
+                SettingsSpec.HandoffOffsetStep,
+            ),
+        )
+    }
+
+    private fun finishHandoffOffset() =
+        persistFloat(IslandPrefs.KEY_HANDOFF_OFFSET_MS, snapshot.handoffOffsetMs)
 
     private fun changeBlur(value: Float) {
         if (!editable) return
@@ -230,7 +287,12 @@ class SettingsActivity : ComponentActivity(), ModuleApplication.ServiceListener 
         current.edit()
             .putBoolean(IslandPrefs.KEY_ENABLED, defaults.enabled)
             .putInt(IslandPrefs.KEY_PROFILE, defaults.profile)
-            .putFloat(IslandPrefs.KEY_DURATION_SCALE, defaults.durationScale)
+            .putBoolean(IslandPrefs.KEY_MINI_WINDOW_ENABLED, defaults.miniWindowEnabled)
+            .putFloat(IslandPrefs.KEY_DESKTOP_DURATION_SCALE, defaults.desktopDurationScale)
+            .putFloat(IslandPrefs.KEY_ISLAND_DURATION_SCALE, defaults.islandDurationScale)
+            .putFloat(IslandPrefs.KEY_SEED_POSITION_PERCENT, defaults.seedPositionPercent)
+            .putFloat(IslandPrefs.KEY_HANDOFF_OFFSET_MS, defaults.handoffOffsetMs)
+            .putBoolean(IslandPrefs.KEY_ISLAND_HORIZONTAL_FOLLOW, defaults.islandHorizontalFollow)
             .putFloat(IslandPrefs.KEY_INITIAL_BLUR, defaults.initialBlur)
             .putInt(IslandPrefs.KEY_TARGET_MODE, defaults.targetMode)
             .putFloat(IslandPrefs.KEY_PILL_WIDTH_DP, defaults.pillWidthDp)

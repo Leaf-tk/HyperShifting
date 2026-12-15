@@ -28,7 +28,12 @@ internal sealed interface ServiceStatus {
 internal data class SettingsSnapshot(
     val enabled: Boolean,
     val profile: Int,
-    val durationScale: Float,
+    val miniWindowEnabled: Boolean,
+    val desktopDurationScale: Float,
+    val islandDurationScale: Float,
+    val seedPositionPercent: Float,
+    val handoffOffsetMs: Float,
+    val islandHorizontalFollow: Boolean,
     val initialBlur: Float,
     val targetMode: Int,
     val pillWidthDp: Float,
@@ -36,13 +41,22 @@ internal data class SettingsSnapshot(
     val alphaMode: Int,
     val logging: Boolean,
 ) {
+    /** True when the module is enabled and the selected curve supports the mini-window animation. */
+    val miniWindowAvailable: Boolean
+        get() = enabled && IslandPrefs.supportsMiniWindowProfile(profile)
+
     companion object {
         val Defaults: SettingsSnapshot by lazy {
             val profile = IosProfile.load()
             SettingsSnapshot(
                 enabled = IslandPrefs.DEFAULT_ENABLED,
                 profile = IslandPrefs.DEFAULT_PROFILE,
-                durationScale = IslandPrefs.DEFAULT_DURATION_SCALE,
+                miniWindowEnabled = IslandPrefs.DEFAULT_MINI_WINDOW_ENABLED,
+                desktopDurationScale = IslandPrefs.DEFAULT_DURATION_SCALE,
+                islandDurationScale = IslandPrefs.DEFAULT_DURATION_SCALE,
+                seedPositionPercent = IslandPrefs.DEFAULT_SEED_POSITION_PERCENT.toFloat(),
+                handoffOffsetMs = IslandPrefs.DEFAULT_HANDOFF_OFFSET_MS.toFloat(),
+                islandHorizontalFollow = IslandPrefs.DEFAULT_ISLAND_HORIZONTAL_FOLLOW,
                 initialBlur = IslandPrefs.DEFAULT_INITIAL_BLUR,
                 targetMode = IslandPrefs.DEFAULT_TARGET_MODE,
                 pillWidthDp = profile.pillWidthDp,
@@ -69,9 +83,22 @@ internal data class SettingsSnapshot(
                 enabled = values[IslandPrefs.KEY_ENABLED] as? Boolean ?: defaults.enabled,
                 profile = (values[IslandPrefs.KEY_PROFILE] as? Int)
                     ?.takeIf { it in SettingsSpec.ProfileLabels.indices } ?: defaults.profile,
-                durationScale = (values[IslandPrefs.KEY_DURATION_SCALE] as? Float)
+                miniWindowEnabled = values[IslandPrefs.KEY_MINI_WINDOW_ENABLED] as? Boolean
+                    ?: defaults.miniWindowEnabled,
+                desktopDurationScale = (values[IslandPrefs.KEY_DESKTOP_DURATION_SCALE] as? Float)
                     ?.takeIf { it.isFinite() && it in SettingsSpec.DurationRange }
-                    ?: defaults.durationScale,
+                    ?: defaults.desktopDurationScale,
+                islandDurationScale = (values[IslandPrefs.KEY_ISLAND_DURATION_SCALE] as? Float)
+                    ?.takeIf { it.isFinite() && it in SettingsSpec.DurationRange }
+                    ?: defaults.islandDurationScale,
+                seedPositionPercent = (values[IslandPrefs.KEY_SEED_POSITION_PERCENT] as? Float)
+                    ?.takeIf { it.isFinite() && it in SettingsSpec.SeedPositionRange }
+                    ?: defaults.seedPositionPercent,
+                handoffOffsetMs = (values[IslandPrefs.KEY_HANDOFF_OFFSET_MS] as? Float)
+                    ?.takeIf { it.isFinite() && it in SettingsSpec.HandoffOffsetRange }
+                    ?: defaults.handoffOffsetMs,
+                islandHorizontalFollow = values[IslandPrefs.KEY_ISLAND_HORIZONTAL_FOLLOW] as? Boolean
+                    ?: defaults.islandHorizontalFollow,
                 initialBlur = (values[IslandPrefs.KEY_INITIAL_BLUR] as? Float)
                     ?.takeIf { it.isFinite() && it in SettingsSpec.BlurRange }
                     ?: defaults.initialBlur,
@@ -111,6 +138,15 @@ internal object SettingsSpec {
     const val PillWidthSteps = 159
     val PillHeightRange = 20f..80f
     const val PillHeightSteps = 59
+
+    val SeedPositionRange =
+        IslandPrefs.MIN_SEED_POSITION_PERCENT.toFloat()..IslandPrefs.MAX_SEED_POSITION_PERCENT.toFloat()
+    const val SeedPositionStep = 5f
+    const val SeedPositionSteps = 15
+
+    val HandoffOffsetRange = 0f..IslandPrefs.MAX_HANDOFF_OFFSET_MS.toFloat()
+    const val HandoffOffsetStep = 5f
+    const val HandoffOffsetSteps = 59
 
     fun snap(value: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float {
         if (!value.isFinite()) return range.start
