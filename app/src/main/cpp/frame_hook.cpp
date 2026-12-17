@@ -321,8 +321,20 @@ bool applyIslandOpenParams(void* transaction, uint8_t* data) {
     if (!sampleIslandOpen(gate.generation, static_cast<uintptr_t>(layer.id), layer.sourceWidth,
                           layer.sourceHeight, layer.native, &output)) return false;
     if (output.preserveAppTransform) return false;
-    if (!writeLayer(transaction, data, layer, output.app, false)) return false;
-    setAppBlur(transaction, layer.surface, layer.id, output.blurRadius, gate.generation,
+    bool renderedGenie = false;
+    if (gate.cardTilt && output.genie.active && output.app.alpha > 0.f) {
+        renderedGenie = renderGenieOverlay(
+                transaction, gate.generation, layer.surface, output.app, output.genie,
+                layer.sourceWidth, layer.sourceHeight, gate.screenWidth, gate.screenHeight,
+                /*isOpen=*/true);
+    } else {
+        clearGenieOverlay(transaction, gate.generation);
+    }
+    WindowFrame appFrame = output.app;
+    if (renderedGenie) appFrame.alpha = 0.f;
+    if (!writeLayer(transaction, data, layer, appFrame, false)) return false;
+    setAppBlur(transaction, layer.surface, layer.id,
+               output.blurRadius, gate.generation,
                output.displayBlurRadius, layer.sourceWidth, layer.sourceHeight);
     return true;
 }

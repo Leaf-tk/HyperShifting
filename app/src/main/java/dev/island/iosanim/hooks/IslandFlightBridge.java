@@ -442,6 +442,9 @@ final class IslandFlightBridge {
             }
         }
         int flags = prefs.getBoolean(IslandPrefs.KEY_LOGGING, IslandPrefs.DEFAULT_LOGGING) ? 1 : 0;
+        if (prefs.getBoolean(IslandPrefs.KEY_OPEN_CARD_TILT, IslandPrefs.DEFAULT_OPEN_CARD_TILT)) {
+            flags |= 2;
+        }
         int originalSize = reply.dataSize();
         try {
             reply.writeInt(OPEN_ANIM_MAGIC);

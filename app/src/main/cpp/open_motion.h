@@ -10,6 +10,7 @@ struct OpenMotionConfig {
     float initialBlur{1.f};
     float screenCornerRadius{};
     float holeX{}, holeY{}, holeWidth{}, holeHeight{};
+    bool cardTilt{false};
 };
 
 // Where the island sits when the app starts to open. The card emerges from

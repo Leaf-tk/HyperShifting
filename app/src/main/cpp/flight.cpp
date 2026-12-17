@@ -120,6 +120,8 @@ struct OpenReplyV2 {
 static_assert(sizeof(OpenReplyV2) == 44);
 constexpr int32_t kOpenMagic = 0x4F50454E;
 constexpr int32_t kOpenFlagLog = 1 << 0;
+constexpr int32_t kOpenFlagCardTilt = 1 << 1;
+constexpr int32_t kOpenFlagMask = kOpenFlagLog | kOpenFlagCardTilt;
 
 bool readOpenConfig(const AParcel* parcel, OpenMotionConfig& config, bool& log) {
     if (!parcel) return false;
@@ -129,7 +131,7 @@ bool readOpenConfig(const AParcel* parcel, OpenMotionConfig& config, bool& log) 
     if (size >= lenV2 + 4) {
         OpenReplyV2 r{};
         if (AParcel_marshal(parcel, reinterpret_cast<uint8_t*>(&r), size - lenV2, lenV2) == STATUS_OK &&
-            r.magic == kOpenMagic && r.version == 2 && !(r.flags & ~kOpenFlagLog) &&
+            r.magic == kOpenMagic && r.version == 2 && !(r.flags & ~kOpenFlagMask) &&
             r.screenWidth >= 320 && r.screenWidth < r.screenHeight && r.screenHeight <= 16384 &&
             r.timeScale >= 500 && r.timeScale <= 2000) {
             config.screenWidth = r.screenWidth;
@@ -145,6 +147,7 @@ bool readOpenConfig(const AParcel* parcel, OpenMotionConfig& config, bool& log) 
                 config.holeWidth = static_cast<float>(r.holeWidth);
                 config.holeHeight = static_cast<float>(r.holeHeight);
             }
+            config.cardTilt = (r.flags & kOpenFlagCardTilt) != 0;
             log = (r.flags & kOpenFlagLog) != 0;
             return true;
         }
@@ -171,6 +174,7 @@ void finishOpenLocked() {
     openFlight = {};
     if (gen) {
         clearAppBlur(gen);
+        clearGenieOverlay(gen);
         clearFlightElementSurface(gen);
     }
 }
@@ -548,7 +552,7 @@ bool startIslandOpen(const AParcel* reply, const LauncherElement& element) {
         finishOpenLocked();
         openFlight.config = config;
         openFlight.gate = {++sequence, element.layerId, element.appLayerId,
-                           config.screenWidth, config.screenHeight, false, false, log};
+                           config.screenWidth, config.screenHeight, false, config.cardTilt, log};
         openFlight.requested = monotonicNanos();
         openFlight.log = log;
         openActive.store(true, std::memory_order_release);

@@ -3,6 +3,7 @@ package dev.island.iosanim.miniwindow
 import dev.island.iosanim.anim.RateCurve
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -91,99 +92,78 @@ internal object MiniWindowEntryMotion {
         screenWidth: Float,
         durationMs: Float = FLIGHT_MS.toFloat(),
         release: Velocity = Velocity.REST,
-        cardTilt: Boolean = true,
+        cardTilt: Boolean = false,
         rateCurve: RateCurve? = null,
     ): SuctionResult {
         val clampedPhase = phase.coerceIn(0f, 1f)
         val u = (rateCurve?.at(clampedPhase) ?: clampedPhase).coerceIn(0f, 1f)
-        val suctionH = minOf(target.height * .90f, start.height).coerceAtLeast(8f)
-        val suctionW = (target.width * .52f).coerceIn(suctionH, maxOf(suctionH, target.width))
+        // Match the non-tilted full-screen app-to-island suction: keep exact aspect ratio
+        // throughout the visible flight so HyperOS freeform never pads blank space below,
+        // and converge cleanly inside the camera cutout before handoff.
+        val suctionH = minOf(target.height * .85f, start.height).coerceAtLeast(8f)
+        val endScale = (suctionH / maxOf(start.height, 1f)).coerceIn(.02f, 1f)
+        val suctionW = (start.width * endScale).coerceAtLeast(8f)
         val targetTop = target.y - target.height * .5f
         val maxHoleTop = targetTop + (target.height - suctionH).coerceAtLeast(0f)
         val holeTop = (target.y - suctionH * .5f).coerceIn(targetTop, maxHoleTop)
         val startTop = start.y - start.height * .5f
 
         if (u <= 0f) {
-            val w = start.width
-            val h = start.height
             return SuctionResult(
                 frame = start,
                 appAlpha = 1f,
                 islandAlpha = 0f,
-                genie = GenieWarp(
-                    active = cardTilt,
-                    topY = startTop,
-                    botY = startTop + h,
-                    topCenterX = start.x,
-                    topWidth = w,
-                    botCenterX = start.x,
-                    botWidth = w,
-                    radius = start.radius,
-                    alpha = 1f,
-                    cropTop = 0f,
-                    cropH = 1f,
-                ),
+                genie = GenieWarp(false, startTop, startTop + start.height, start.x, start.width, start.x, start.width, start.radius, 1f, 0f, 1f),
             )
         }
         if (u >= 1f) {
-            val endFrame = Frame(target.x, holeTop + suctionH * .5f, suctionW, suctionH, suctionH * .5f)
+            val endFrame = Frame(target.x, holeTop + suctionH * .5f, suctionW, suctionH, minOf(suctionW, suctionH) * .5f)
             return SuctionResult(
                 frame = endFrame,
                 appAlpha = 0f,
                 islandAlpha = 1f,
-                genie = GenieWarp(false, holeTop, holeTop + suctionH, target.x, suctionW, target.x, suctionW, suctionH * .5f, 0f, 1f, 0.001f),
+                genie = GenieWarp(false, holeTop, holeTop + suctionH, target.x, suctionW, target.x, suctionW, minOf(suctionW, suctionH) * .5f, 0f, 1f, .001f),
             )
         }
 
-        val zoom = (spring(u.coerceAtMost(CONTACT)) / contactSpring).toFloat().coerceIn(0f, 1f)
-        val squeeze = maxOf(zoom, smooth(0f, .60f, u))
-        val neckW = minOf(start.width, maxOf(suctionW, minOf(screenWidth * .100f, target.width * .28f)))
-        val midWidth = mix(start.width, neckW, squeeze)
-        val width = mix(midWidth, suctionW, smooth(.30f, .88f, u))
-
-        val stretch = mix(1f + .22f * smooth(.08f, .55f, u), 1f, smooth(.80f, .98f, u)).coerceIn(1f, 1.25f)
-        val naturalH = width * (start.height / maxOf(start.width, 1f)) * stretch
-        val cropP = smooth(.68f, .96f, u)
-        val height = mix(maxOf(suctionH, naturalH), suctionH, cropP)
-        val cropH = (height / maxOf(naturalH, 1f)).coerceIn(1e-3f, 1f)
-        val cropAnchorY = smooth(0f, .30f, u)
-        val cropTop = (1f - cropH) * cropAnchorY
-
-        // Bound vertical ascent so top never overshoots above holeTop.
-        val upDistance = (startTop - holeTop).coerceAtLeast(1f)
         val secondsToContact = durationMs * CONTACT / 1000f
-        val time = (u / CONTACT).coerceAtMost(1f)
-        val carry = time * (1f - time) * (1f - time)
-        val velocityBoost = ((-release.y * secondsToContact) / upDistance).coerceIn(0f, 1.2f) * carry
-        val topTravel = (smooth(.04f, .65f, u) + velocityBoost * .35f).coerceIn(0f, 1f)
-        val top = mix(startTop, holeTop, topTravel)
+        val t = (u / CONTACT).coerceIn(0f, 1f)
+        val carry = t * (1f - t) * (1f - t)
 
-        val horizontalLimit = start.width * .55f
+        // Smooth monotonic ease-out shrink matching iOS non-tilted close suction (no overshoot stall).
+        val scaleProg = 1f - (1f - t).pow(2.35f)
+        val scale = mix(1f, endScale, scaleProg)
+        val width = start.width * scale
+        val height = start.height * scale
+
+        // Pull top edge cleanly into holeTop with bounded release velocity boost; never overshoot.
+        val upDistance = (startTop - holeTop).coerceAtLeast(1f)
+        val velocityBoost = ((-release.y * secondsToContact) / upDistance).coerceIn(0f, 1.1f) * carry
+        val topProg = (1f - (1f - t).pow(2.0f) + velocityBoost * .30f).coerceIn(0f, 1f)
+        val top = mix(startTop, holeTop, topProg)
+        val centerY = top + height * .5f
+
+        // Smooth horizontal arc into target.x carrying horizontal release momentum.
+        val horizontalLimit = start.width * .50f
         val horizontalTangent = (release.x * secondsToContact).coerceIn(-horizontalLimit, horizontalLimit)
-        val centerTravel = smooth(0f, .58f, u)
-        val centerX = mix(start.x, target.x, centerTravel + .45f * centerTravel * (1f - centerTravel)) +
+        val xTravel = smooth(0f, .76f, u)
+        val centerX = mix(start.x, target.x, xTravel + .35f * xTravel * (1f - xTravel)) +
             horizontalTangent * carry * (1f - smooth(.45f, .90f, u))
 
+        // Keep crisp card corners during flight and round into a capsule only inside the cutout.
         val shortSide = minOf(width, height)
         val initialRatio = start.radius / maxOf(1f, minOf(start.width, start.height))
-        val cardRatio = mix(initialRatio, .17f, smooth(0f, .58f, u))
-        val remaining = maxOf(width / suctionW, height / suctionH)
-        val tucked = (1f - smooth(1f, 1.55f, remaining)) * smooth(.78f, .96f, u)
+        val cardRatio = mix(initialRatio, .22f, smooth(0f, .58f, u))
+        val tucked = smooth(.68f, .92f, u)
         val radius = shortSide * mix(minOf(.5f, cardRatio), .5f, tucked)
 
         val appAlpha = 1f - smooth(FADE_START, FADE_END, u)
         val islandAlpha = smooth(CONTACT, 1f, u)
 
-        val funnel = if (cardTilt) smooth(.02f, .24f, u) * (1f - smooth(FADE_START, FADE_END, u)) else 0f
-        val topCX = mix(start.x, target.x, smooth(0f, .44f, u))
-        val botCX = mix(start.x + horizontalTangent * carry, target.x, smooth(.18f, .86f, u))
-        val topW = mix(width, maxOf(suctionW, width * .58f), funnel).coerceIn(suctionW, minOf(start.width, width))
-        val botW = mix(width, minOf(start.width, width * 1.22f), funnel).coerceIn(topW, maxOf(topW, screenWidth))
-
         val morph = smooth(FADE_END, 1f, u)
         val outFrame = Frame(
             mix(centerX, target.x, morph),
-            mix(top + height * .5f, target.y, morph),
+            mix(centerY, target.y, morph),
             mix(width, target.width, morph),
             mix(height, target.height, morph),
             mix(radius, target.radius, morph),
@@ -193,17 +173,17 @@ internal object MiniWindowEntryMotion {
             appAlpha = appAlpha,
             islandAlpha = islandAlpha,
             genie = GenieWarp(
-                active = cardTilt && appAlpha > 0f,
+                active = false,
                 topY = top,
                 botY = top + height,
-                topCenterX = topCX,
-                topWidth = topW,
-                botCenterX = botCX,
-                botWidth = botW,
+                topCenterX = centerX,
+                topWidth = width,
+                botCenterX = centerX,
+                botWidth = width,
                 radius = radius,
                 alpha = appAlpha,
-                cropTop = cropTop,
-                cropH = cropH,
+                cropTop = 0f,
+                cropH = 1f,
             ),
         )
     }
@@ -231,7 +211,7 @@ internal object MiniWindowEntryMotion {
             surfaceScale <= 0f || screenWidth <= 0
         ) return 0
         val phase = progress.coerceAtLeast(0f)
-        val focus = 1f - phase * phase * (3f - 2f * phase)
+        val focus = smooth(0f, .22f, phase) * (1f - smooth(.28f, 1f, phase))
         val displayRadius = (7.5f / 590f) * (1.73205f / .668f) * screenWidth * (intensity / 100f) * focus
         // MIUI takes self-blur in the leash's source pixels.
         return (displayRadius / surfaceScale.coerceAtLeast(.15f)).roundToInt().coerceIn(0, 150)

@@ -47,6 +47,10 @@ public final class IslandPrefs {
     public static final String KEY_OPEN_DURATION_SCALE = "open_duration_scale";
     public static final float DEFAULT_OPEN_DURATION_SCALE = 1.0f;
 
+    /** Multiplies the mini-window to island return animation duration (ms). */
+    public static final String KEY_MINI_WINDOW_DURATION_SCALE = "mini_window_duration_scale";
+    public static final float DEFAULT_MINI_WINDOW_DURATION_SCALE = 1.0f;
+
     public static final String KEY_INITIAL_BLUR = "initial_blur_percent";
     public static final float DEFAULT_INITIAL_BLUR = 100f;
     public static final float MAX_INITIAL_BLUR = 200f;
@@ -75,6 +79,9 @@ public final class IslandPrefs {
 
     public static final String KEY_CARD_TILT = "card_tilt";
     public static final boolean DEFAULT_CARD_TILT = true;
+
+    public static final String KEY_OPEN_CARD_TILT = "open_card_tilt";
+    public static final boolean DEFAULT_OPEN_CARD_TILT = true;
 
     public static final String KEY_RATE_PRESET = "rate_preset";
     public static final int DEFAULT_RATE_PRESET = 0;

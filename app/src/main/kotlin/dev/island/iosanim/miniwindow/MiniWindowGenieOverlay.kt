@@ -55,6 +55,11 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
         }.getOrNull()
     }
 
+    @Volatile
+    private var drawnFrame = false
+
+    fun isDrawn(): Boolean = drawnFrame
+
     fun showFrame(context: Context, bitmap: Bitmap, warp: MiniWindowEntryMotion.GenieWarp, blurPx: Float) {
         if (shaderUnavailable || Build.VERSION.SDK_INT < 33) return
         val appContext = context.applicationContext ?: context
@@ -66,6 +71,7 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
     }
 
     fun hide() {
+        drawnFrame = false
         if (Looper.getMainLooper().isCurrentThread) {
             hideOnMain()
         } else {
@@ -160,13 +166,9 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
                 shader.setInputShader("uTex", bs)
             }
             warp = nextWarp
-            val clampedBlur = blurPx.coerceIn(0f, 36f)
-            if (kotlin.math.abs(clampedBlur - appliedBlur) >= 1f) {
-                appliedBlur = clampedBlur
-                setRenderEffect(
-                    if (clampedBlur >= 1f) RenderEffect.createBlurEffect(clampedBlur, clampedBlur, Shader.TileMode.CLAMP)
-                    else null,
-                )
+            if (appliedBlur != 0f) {
+                appliedBlur = 0f
+                setRenderEffect(null)
             }
             invalidate()
         }
@@ -203,6 +205,7 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
             val bottom = (w.botY + 4f).coerceAtMost(height.toFloat())
             if (right > left && bottom > top) {
                 canvas.drawRect(left, top, right, bottom, paint)
+                drawnFrame = true
             }
         }
     }
@@ -223,25 +226,35 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
             uniform float uCropH;
 
             half4 main(float2 fragCoord) {
-                if (fragCoord.y < uTopY || fragCoord.y > uBotY || uAlpha <= 0.0) {
+                if (fragCoord.y < uTopY - 1.5 || fragCoord.y > uBotY + 1.5 || uAlpha <= 0.0) {
                     return half4(0.0);
                 }
                 float spanY = max(uBotY - uTopY, 1.0);
                 float v = clamp((fragCoord.y - uTopY) / spanY, 0.0, 1.0);
-                float sv = v * v * (3.0 - 2.0 * v);
-                float cx = mix(uTopCX, uBotCX, sv);
-                float hw = 0.5 * mix(uTopW, uBotW, sv);
-                if (hw < 0.5) return half4(0.0);
+                float p = pow(max(v, 0.0001), 0.78);
+                float s = p * p * (3.0 - 2.0 * p);
+                float cx = mix(uTopCX, uBotCX, s);
+                float hw = max(0.5 * mix(uTopW, uBotW, s), 1.0);
                 float dx = fragCoord.x - cx;
-                if (abs(dx) > hw + 1.5) return half4(0.0);
-                float r = min(uRadius, min(hw, 0.5 * spanY));
-                float2 q = float2(abs(dx) - (hw - r), abs(fragCoord.y - 0.5 * (uTopY + uBotY)) - (0.5 * spanY - r));
-                float dist = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-                float edgeAlpha = clamp(0.5 - dist, 0.0, 1.0);
+                if (abs(dx) > hw + 2.0) return half4(0.0);
+                float ds_dv = 4.68 * pow(max(v, 0.0001), 0.56) * (1.0 - p);
+                float signX = dx < 0.0 ? -1.0 : 1.0;
+                float slope = clamp(ds_dv * (signX * (uBotCX - uTopCX) + 0.5 * (uBotW - uTopW)) / spanY, -6.0, 6.0);
+                float rTop = min(uRadius, min(uTopW, spanY) * 0.5);
+                float rBot = min(uRadius, min(uBotW, spanY) * 0.5);
+                float r = clamp(mix(rTop, rBot, v), 0.0, min(hw, spanY * 0.5));
+                float halfH = 0.5 * spanY;
+                float dy = fragCoord.y - (uTopY + halfH);
+                float qx = abs(dx) - (hw - r);
+                float qy = abs(dy) - (halfH - r);
+                float sdRaw = length(max(float2(qx, qy), 0.0)) + min(max(qx, qy), 0.0) - r;
+                float edgeWeight = smoothstep(-2.0, 2.0, qx - qy);
+                float invScale = mix(1.0, inversesqrt(1.0 + slope * slope), edgeWeight);
+                float edgeAlpha = 1.0 - smoothstep(-0.6, 0.6, sdRaw * invScale);
                 if (edgeAlpha <= 0.0) return half4(0.0);
-                float u = (dx / (2.0 * hw)) + 0.5;
-                float texV = uCropTop + v * uCropH;
-                half4 col = uTex.eval(float2(clamp(u, 0.0, 1.0) * uTexSize.x, clamp(texV, 0.0, 1.0) * uTexSize.y));
+                float u = clamp(0.5 + dx / (2.0 * hw), 0.0, 1.0);
+                float texV = clamp(uCropTop + v * uCropH, 0.0, 1.0);
+                half4 col = uTex.eval(float2(u * uTexSize.x, texV * uTexSize.y));
                 float a = edgeAlpha * uAlpha;
                 return half4(col.rgb * a, col.a * a);
             }

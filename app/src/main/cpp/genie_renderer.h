@@ -15,7 +15,7 @@ void startGenieCapture(uint64_t generation, const void* appSurface, float source
 bool renderGenieOverlay(void* transaction, uint64_t generation, const void* appSurface,
                         const WindowFrame& appFrame, const GenieWarp& genie,
                         float sourceWidth, float sourceHeight, float screenWidth,
-                        float screenHeight);
+                        float screenHeight, bool isOpen = false);
 void clearGenieOverlay(void* transaction, uint64_t generation);
 void clearGenieOverlay(uint64_t generation);
 

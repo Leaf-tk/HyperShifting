@@ -27,6 +27,7 @@ struct GenieWarp {
     float botCenterX{}, botWidth{};
     float radius{}, alpha{};
     float cropAnchorY{}, stretchY{1.f};
+    float blurUv{0.f};
 };
 
 // Screen pixels before rotation about the center. cropAnchorY is the fraction

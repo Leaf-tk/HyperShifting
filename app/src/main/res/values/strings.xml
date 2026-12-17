@@ -7,5 +7,7 @@
     <string name="handoff_offset_ms">上岛触发后的延迟</string>
     <string name="module_description">Re-parameterizes the HyperOS Dynamic Island entry animation to follow iOS.</string>
     <string name="mini_window_entry">小窗上岛动画</string>
+    <string name="mini_window_duration_scale">小窗上岛时长</string>
     <string name="open_duration_scale">点击岛展开时长</string>
+    <string name="open_card_tilt">点击岛展开倾斜效果（类神奇效果）</string>
 </resources>

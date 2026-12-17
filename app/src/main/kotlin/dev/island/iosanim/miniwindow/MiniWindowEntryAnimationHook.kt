@@ -137,7 +137,7 @@ internal class MiniWindowEntryAnimationHook private constructor(
             ) return@runCatching null
             val target = geometry { track -> values.destination(track.property) ?: Float.NaN }
             if (!target.valid) return@runCatching null
-            val duration = MiniWindowEntryMotion.FLIGHT_MS * IslandPrefs.readDurationScale(preferences, IslandPrefs.KEY_DESKTOP_DURATION_SCALE)
+            val duration = MiniWindowEntryMotion.FLIGHT_MS * IslandPrefs.readDurationScale(preferences, IslandPrefs.KEY_MINI_WINDOW_DURATION_SCALE)
             val tuned = newConfig.newInstance(original)
             setObserver.invoke(tuned, getObserver.invoke(original))
             val clock = easeFactory.invoke(null, LINEAR, doubleArrayOf(duration.toDouble()))
@@ -147,7 +147,7 @@ internal class MiniWindowEntryAnimationHook private constructor(
             setTrack(tuned, appBlurClock, clock)
             val nativeAlpha = IslandPrefs.nativeAlpha(preferences)
             if (!nativeAlpha) setTrack(tuned, appAlpha.property, clock)
-            val cardTilt = preferences.getBoolean(IslandPrefs.KEY_CARD_TILT, IslandPrefs.DEFAULT_CARD_TILT)
+            val cardTilt = false
             val rateCurve = RateCurve.fromPreferences(preferences)
             Prepared(owner, tuned, target, destinationAlpha, nativeAlpha, duration, cardTilt, rateCurve)
         }.onFailure { host.log(Log.WARN, "Could not configure mini-window return", it) }.getOrNull()
@@ -242,10 +242,15 @@ internal class MiniWindowEntryAnimationHook private constructor(
                 val bmp = flight.capturedBitmap
                 val usingGenie = ctx != null && bmp != null && suction.genie.active && suction.genie.alpha > 0f
                 if (usingGenie) {
-                    appAlpha.field.setFloat(window, 0f)
-                    flight.clearBlur()
-                    val blurPx = if (flight.intensity > 0) ((1f - phase.coerceIn(0f, 1f)) * 12f * (flight.intensity / 100f)) else 0f
-                    genieOverlay.showFrame(ctx!!, bmp!!, suction.genie, blurPx)
+                    genieOverlay.showFrame(ctx!!, bmp!!, suction.genie, 0f)
+                    if (genieOverlay.isDrawn()) {
+                        appAlpha.field.setFloat(window, 0f)
+                        flight.clearBlur()
+                    } else {
+                        val alpha = if (flight.nativeAlpha) minOf(appAlpha.field.getFloat(window), suction.appAlpha)
+                            else flight.startAlpha * suction.appAlpha
+                        appAlpha.field.setFloat(window, alpha)
+                    }
                 } else {
                     if (bmp != null) genieOverlay.hide()
                     val alpha = if (flight.nativeAlpha) minOf(appAlpha.field.getFloat(window), suction.appAlpha)
@@ -443,7 +448,6 @@ internal class MiniWindowEntryAnimationHook private constructor(
             }
             val (leash, scale) = resolved
             val screenWidth = (context.get(owner) as Context).resources.displayMetrics.widthPixels
-            // Clear the effect before handoff even if stock opacity has already reached zero.
             val radius = MiniWindowEntryMotion.blurRadius(progress, flight.intensity, screenWidth, scale)
             if (flight.leash?.get() !== leash) {
                 flight.clearBlur()
@@ -472,7 +476,7 @@ internal class MiniWindowEntryAnimationHook private constructor(
         private const val MAX_FLIGHTS = 8
         private const val ARM_TIMEOUT_MS = 100L
         private const val IDLE_TIMEOUT_MS = 1500L
-        private val BLUR_EXCLUSIONS = arrayOf("Miui Bottom Caption of Task", "StatusBar1", "Dim Layer for - Task", "IME-snapshot", "InputMethod")
+        private val BLUR_EXCLUSIONS = arrayOf("StatusBar1", "Dim Layer for - Task", "IME-snapshot", "InputMethod")
 
         @JvmStatic
         fun install(host: SystemUiIslandRuntime.Host, loader: ClassLoader): MiniWindowEntryAnimationHook? =

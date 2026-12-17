@@ -19,9 +19,9 @@ constexpr float kMaxStartTopRatio = 0.045f;
 constexpr float kDetachPeakTopRatio = 0.082f;
 constexpr float kDetachPeakNorm = 0.416f;
 constexpr float kCardRadiusRatio = 0.092f;
-constexpr float kBlurStartU = 0.03f;
-constexpr float kBlurEndU = 0.54f;
-constexpr float kBlurStrengthPx = 11.5f;
+constexpr float kBlurStartU = 0.02f;
+constexpr float kBlurEndU = 0.92f;
+constexpr float kBlurStrengthPx = 12.0f;
 constexpr float kElementFadeStartMs = 45.f;
 constexpr float kElementFadeEndMs = 105.f;
 
@@ -122,13 +122,41 @@ FlightFrame OpenMotion::sample(float elapsedMs) const {
 
     // Iconic iOS out-of-focus emergence: heavy blur at t=0, sharpening cleanly
     // to 0 by ~260 ms.
+    float blurFactor = 0.f;
     if (u < kBlurEndU && config_.initialBlur > 0.f) {
-        const float blurFactor = std::pow(1.f - smooth(kBlurStartU, kBlurEndU, u), 1.35f);
+        blurFactor = std::pow(1.f - smooth(kBlurStartU, kBlurEndU, u), 1.65f);
         const float blurPx = kBlurStrengthPx * (screenWidth / profile::kReferenceWidth) *
                              (1.73205f / .668f) * config_.initialBlur * blurFactor;
         output.displayBlurRadius = std::clamp(static_cast<int>(std::round(blurPx)), 0, 150);
         const float scale = std::clamp(widthFraction, .25f, 1.f);
         output.blurRadius = std::clamp(static_cast<int>(std::round(blurPx / scale)), 0, 150);
+    }
+
+    // Optional macOS-Genie funnel warp during open (matched to 35008349596-1-192.mp4
+    // f26-f36: pinched top edge emerging from the island, flaring bottom edge,
+    // unwinding smoothly to rectangular by u=0.72 for a zero-pop handoff).
+    constexpr float kGenieEndU = 0.72f;
+    if (config_.cardTilt && u < kGenieEndU && alpha > 0.f) {
+        const float funnel = std::pow(1.f - smooth(0.02f, kGenieEndU, u), 1.25f);
+        const float minTopW = std::max(config_.holeWidth > 0.f ? config_.holeWidth : screenWidth * .10f,
+                                       screenWidth * .14f);
+        const float topW = std::clamp(mix(width, width * .66f, funnel), minTopW, width);
+        const float botW = std::clamp(mix(width, std::min(screenWidth, width * 1.16f), funnel),
+                                      width, screenWidth);
+        const float topCX = mix(startCenterX, screenWidth * .5f, pW);
+        const float botCX = mix(startCenterX, screenWidth * .5f, smooth(0.f, 0.35f, u));
+        output.genie.active = true;
+        output.genie.topY = top;
+        output.genie.botY = top + height;
+        output.genie.topCenterX = topCX;
+        output.genie.topWidth = topW;
+        output.genie.botCenterX = botCX;
+        output.genie.botWidth = botW;
+        output.genie.radius = radius;
+        output.genie.alpha = alpha;
+        output.genie.cropAnchorY = 0.f;
+        output.genie.stretchY = 1.f;
+        output.genie.blurUv = 0.f;
     }
     return output;
 }

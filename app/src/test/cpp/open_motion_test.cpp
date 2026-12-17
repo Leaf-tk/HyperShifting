@@ -58,11 +58,13 @@ void checkOpenMotion() {
     const float vTail = motion.sample(480.f).app.width - motion.sample(450.f).app.width;
     assert(vEarly > vMid && vMid > vLate && vLate > vTail && vTail < 2.f);
 
-    // Blur clears completely by ~265 ms, element dissolves by ~110 ms.
+    // Element dissolves by ~110 ms; subtle full-screen blur lingers until ~442 ms.
     const auto mid = motion.sample(110.f);
     assert(mid.element.alpha == 0.f);
     assert(mid.app.alpha == 1.f);
-    const auto sharp = motion.sample(265.f);
+    const auto lateBlur = motion.sample(360.f);
+    assert(lateBlur.displayBlurRadius > 0);
+    const auto sharp = motion.sample(445.f);
     assert(sharp.displayBlurRadius == 0 && sharp.blurRadius == 0);
 
     const auto end = motion.sample(480.f);
@@ -79,7 +81,23 @@ void checkOpenMotion() {
     assert(std::abs(motion.durationMs() - 960.f) < .01f);
     assert(std::abs(motion.sample(240.f).app.width - atQuarter) < .01f);
 
-    std::puts("OpenMotion passed iOS card detach, uniform scale, radius, blur and time-scale checks");
+    // Verify cardTilt=false produces no genie warp.
+    assert(!first.genie.active);
+    // Verify cardTilt=true produces pinched-top genie funnel that unwinds cleanly.
+    config.timeScale = 1.f;
+    config.cardTilt = true;
+    motion.begin(config, anchor);
+    const auto gEarly = motion.sample(65.f);
+    assert(gEarly.genie.active);
+    assert(gEarly.genie.topWidth < gEarly.genie.botWidth * .75f);
+    assert(gEarly.genie.blurUv == 0.f);
+    const auto gMid = motion.sample(200.f);
+    assert(gMid.genie.active);
+    assert(gMid.genie.topWidth > gEarly.genie.topWidth);
+    const auto gSettled = motion.sample(360.f);
+    assert(!gSettled.genie.active);
+
+    std::puts("OpenMotion passed iOS card detach, genie tilt, uniform scale, radius, blur and time-scale checks");
 }
 }  // namespace
 

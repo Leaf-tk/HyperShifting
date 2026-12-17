@@ -40,8 +40,8 @@ constexpr uint32_t kNativeTxMutLoadInstr = 0xf9400000u;  // ldr x0, [x0]
 constexpr uint32_t kOverlayFlags = 0x40004u;             // eFXSurfaceBufferState | eHidden
 constexpr int32_t kRgba8888Format = 1;
 constexpr float kCaptureScale = 0.75f;
-constexpr int kSlotCount = 3;
-constexpr auto kRenderTimeout = std::chrono::milliseconds(4);
+constexpr int kSlotCount = 4;
+constexpr auto kRenderTimeout = std::chrono::milliseconds(8);
 constexpr auto kIdleReleaseDelay = std::chrono::milliseconds(2000);
 constexpr auto kTransitionHostMaxAge = std::chrono::milliseconds(4000);
 
@@ -277,6 +277,8 @@ struct CaptureRequest {
     int32_t srcHeight{};
     int32_t fboWidth{};
     int32_t fboHeight{};
+    bool childrenOnly{};
+    bool validateOpaque{};
     bool pending{};
 };
 
@@ -542,6 +544,7 @@ uniform float uRadius;
 uniform float uAlpha;
 uniform float uCropTop;
 uniform float uCropH;
+uniform float uBlur;
 out vec4 fragColor;
 void main() {
     float H = max(uBotY - uTopY, 1.0);
@@ -567,7 +570,17 @@ void main() {
     float coverage = 1.0 - smoothstep(-0.6, 0.6, sdRaw * invScale);
     float texU = clamp(0.5 + dx / (2.0 * hw), 0.0, 1.0);
     float texV = clamp(uCropTop + v * uCropH, 0.0, 1.0);
-    vec4 texel = texture(uTex, vec2(texU, texV));
+    vec2 uv = vec2(texU, texV);
+    vec4 texel = texture(uTex, uv);
+    if (uBlur > 0.0004) {
+        vec2 rad = vec2(uBlur * 0.78, uBlur * 0.38);
+        vec4 acc = texel * 0.28;
+        acc += texture(uTex, clamp(uv + vec2( rad.x,  rad.y), 0.0, 1.0)) * 0.18;
+        acc += texture(uTex, clamp(uv + vec2(-rad.x,  rad.y), 0.0, 1.0)) * 0.18;
+        acc += texture(uTex, clamp(uv + vec2( rad.x, -rad.y), 0.0, 1.0)) * 0.18;
+        acc += texture(uTex, clamp(uv + vec2(-rad.x, -rad.y), 0.0, 1.0)) * 0.18;
+        texel = acc;
+    }
     fragColor = texel * (uAlpha * coverage);
 }
 )";
@@ -598,6 +611,7 @@ uniform float uRadius;
 uniform float uAlpha;
 uniform float uCropTop;
 uniform float uCropH;
+uniform float uBlur;
 void main() {
     float H = max(uBotY - uTopY, 1.0);
     float v = clamp((vScreenPos.y - uTopY) / H, 0.0, 1.0);
@@ -622,7 +636,17 @@ void main() {
     float coverage = 1.0 - smoothstep(-0.6, 0.6, sdRaw * invScale);
     float texU = clamp(0.5 + dx / (2.0 * hw), 0.0, 1.0);
     float texV = clamp(uCropTop + v * uCropH, 0.0, 1.0);
-    vec4 texel = texture2D(uTex, vec2(texU, texV));
+    vec2 uv = vec2(texU, texV);
+    vec4 texel = texture2D(uTex, uv);
+    if (uBlur > 0.0004) {
+        vec2 rad = vec2(uBlur * 0.78, uBlur * 0.38);
+        vec4 acc = texel * 0.28;
+        acc += texture2D(uTex, clamp(uv + vec2( rad.x,  rad.y), 0.0, 1.0)) * 0.18;
+        acc += texture2D(uTex, clamp(uv + vec2(-rad.x,  rad.y), 0.0, 1.0)) * 0.18;
+        acc += texture2D(uTex, clamp(uv + vec2( rad.x, -rad.y), 0.0, 1.0)) * 0.18;
+        acc += texture2D(uTex, clamp(uv + vec2(-rad.x, -rad.y), 0.0, 1.0)) * 0.18;
+        texel = acc;
+    }
     gl_FragColor = texel * (uAlpha * coverage);
 }
 )";
@@ -749,21 +773,25 @@ public:
     }
 
     void startCapture(uint64_t generation, const void* appSurface, float sourceWidth,
-                      float sourceHeight, float screenWidth, float screenHeight) {
+                      float sourceHeight, float screenWidth, float screenHeight,
+                      bool childrenOnly = false, bool validateOpaque = false,
+                      bool forceRetry = false) {
         if (!ready_ || !appSurface || !(sourceWidth >= 1.f && sourceHeight >= 1.f &&
                                         screenWidth >= 1.f && screenHeight >= 1.f)) {
             return;
         }
         uint64_t expected = lastStartedGen_.load(std::memory_order_relaxed);
-        if (expected == generation) return;
+        if (!forceRetry && expected == generation) return;
         ASurfaceControl* nativeSc = display_.asNativeSurface(appSurface);
         if (!nativeSc) return;
         SpOut handleOut = gui_.getHandle(nativeSc);
         void* handlePtr = handleOut.ptr;
         handleOut.ptr = nullptr;
         if (!handlePtr) return;
-        if (!lastStartedGen_.compare_exchange_strong(expected, generation,
-                                                     std::memory_order_acq_rel)) {
+        if (forceRetry) {
+            lastStartedGen_.store(generation, std::memory_order_release);
+        } else if (!lastStartedGen_.compare_exchange_strong(expected, generation,
+                                                            std::memory_order_acq_rel)) {
             decStrongVbase(gui_, handlePtr, &handlePtr);
             return;
         }
@@ -777,6 +805,8 @@ public:
             captureReq_.srcHeight = static_cast<int32_t>(std::lround(sourceHeight));
             captureReq_.fboWidth = static_cast<int32_t>(std::ceil(screenWidth));
             captureReq_.fboHeight = static_cast<int32_t>(std::ceil(screenHeight));
+            captureReq_.childrenOnly = childrenOnly;
+            captureReq_.validateOpaque = validateOpaque;
             captureReq_.pending = true;
             idleReleasePending_ = false;
         }
@@ -786,20 +816,78 @@ public:
 
     bool render(void* transaction, uint64_t generation, const void* appSurface,
                 const WindowFrame& appFrame, const GenieWarp& genie, float sourceWidth,
-                float sourceHeight, float screenWidth, float screenHeight) {
+                float sourceHeight, float screenWidth, float screenHeight,
+                bool isOpen = false) {
         if (!ready_ || !transaction || !appSurface || !genie.active) return false;
         if (lastStartedGen_.load(std::memory_order_acquire) != generation) {
+            {
+                std::lock_guard lock(stateLock_);
+                openCaptureGen_ = generation;
+                openCaptureAttempts_ = 1;
+                openCaptureFailedGen_ = 0;
+                openStartAt_ = std::chrono::steady_clock::now();
+                openReadyGen_ = 0;
+            }
             startCapture(generation, appSurface, sourceWidth, sourceHeight, screenWidth,
-                         screenHeight);
+                         screenHeight, /*childrenOnly=*/isOpen, /*validateOpaque=*/isOpen,
+                         /*forceRetry=*/false);
             return false;
         }
         if (captureReadyGen_.load(std::memory_order_acquire) != generation) {
+            if (isOpen) {
+                bool retry = false;
+                {
+                    std::lock_guard lock(stateLock_);
+                    const auto now = std::chrono::steady_clock::now();
+                    if (openCaptureGen_ == generation && openCaptureFailedGen_ == generation &&
+                        !captureReq_.pending && openCaptureAttempts_ < 10 &&
+                        now >= openCaptureFailedAt_ + std::chrono::milliseconds(6)) {
+                        ++openCaptureAttempts_;
+                        openCaptureFailedGen_ = 0;
+                        retry = true;
+                    }
+                }
+                if (retry) {
+                    startCapture(generation, appSurface, sourceWidth, sourceHeight, screenWidth,
+                                 screenHeight, /*childrenOnly=*/true, /*validateOpaque=*/true,
+                                 /*forceRetry=*/true);
+                }
+            }
             return false;
+        }
+
+        GenieWarp effectiveGenie = genie;
+        if (isOpen) {
+            const auto now = std::chrono::steady_clock::now();
+            float ramp = 1.f;
+            {
+                std::lock_guard lock(stateLock_);
+                if (openReadyGen_ != generation) {
+                    openReadyGen_ = generation;
+                    openReadyAt_ = now;
+                }
+                const auto delayMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                             openReadyAt_ - openStartAt_)
+                                             .count();
+                if (delayMs > 16) {
+                    const float elapsedMs =
+                            std::chrono::duration<float, std::milli>(now - openReadyAt_).count();
+                    const float t = std::clamp(elapsedMs / 45.f, 0.f, 1.f);
+                    ramp = t * t * (3.f - 2.f * t);
+                }
+            }
+            if (ramp < 1.f) {
+                const float flatCX = appFrame.left + appFrame.width * 0.5f;
+                effectiveGenie.topWidth = appFrame.width + (genie.topWidth - appFrame.width) * ramp;
+                effectiveGenie.botWidth = appFrame.width + (genie.botWidth - appFrame.width) * ramp;
+                effectiveGenie.topCenterX = flatCX + (genie.topCenterX - flatCX) * ramp;
+                effectiveGenie.botCenterX = flatCX + (genie.botCenterX - flatCX) * ramp;
+            }
         }
 
         float cropTop = 0.f;
         float cropH = 1.f;
-        computeCrop(appFrame, genie, sourceWidth, sourceHeight, cropTop, cropH);
+        computeCrop(appFrame, effectiveGenie, sourceWidth, sourceHeight, cropTop, cropH);
 
         uint64_t seq = 0;
         {
@@ -807,16 +895,18 @@ public:
             seq = ++renderSeq_;
             renderReq_.seq = seq;
             renderReq_.generation = generation;
-            renderReq_.genie = genie;
+            renderReq_.genie = effectiveGenie;
             renderReq_.cropTop = cropTop;
             renderReq_.cropH = cropH;
             renderReq_.pending = true;
             idleReleasePending_ = false;
-            standaloneGen_ = generation;
-            standaloneActive_ = true;
-            standaloneForce_ = false;
-            lastHostRenderAt_ = std::chrono::steady_clock::now();
-            nextStandaloneTick_ = lastHostRenderAt_ + std::chrono::milliseconds(16);
+            if (!isOpen) {
+                standaloneGen_ = generation;
+                standaloneActive_ = true;
+                standaloneForce_ = false;
+                lastHostRenderAt_ = std::chrono::steady_clock::now();
+                nextStandaloneTick_ = lastHostRenderAt_ + std::chrono::milliseconds(16);
+            }
         }
         workerCv_.notify_one();
 
@@ -1165,7 +1255,8 @@ private:
         return asHost;
     }
 
-    ASurfaceControl* acquireTransitionHostLocked(uint64_t& outSeq, int32_t& outLayerId) const {
+    ASurfaceControl* acquireTransitionHostLocked(uint64_t generation, uint64_t& outSeq,
+                                                 int32_t& outLayerId) const {
         outSeq = 0;
         outLayerId = -1;
         if (!display_.scAcquire || !display_.scRelease) return nullptr;
@@ -1174,19 +1265,23 @@ private:
         if (!transitionHost_ || (now - transitionHostAt_) > kTransitionHostMaxAge) {
             return nullptr;
         }
+        if (transitionHostSeq_ == consumedTransitionSeq_ && consumedTransitionGen_ != 0 &&
+            consumedTransitionGen_ != generation) {
+            return nullptr;
+        }
         outSeq = transitionHostSeq_;
         outLayerId = transitionHostLayerId_;
         display_.scAcquire(transitionHost_);
         return transitionHost_;
     }
 
-    ASurfaceControl* acquireHostByKindLocked(HostKind kind, uint64_t& outSeq,
+    ASurfaceControl* acquireHostByKindLocked(uint64_t generation, HostKind kind, uint64_t& outSeq,
                                              int32_t& outLayerId) const {
         outSeq = 0;
         outLayerId = -1;
         switch (kind) {
             case HostKind::kTransitionRoot:
-                return acquireTransitionHostLocked(outSeq, outLayerId);
+                return acquireTransitionHostLocked(generation, outSeq, outLayerId);
             case HostKind::kJavaHost:
                 return acquireJavaGenieHostLocked();
             case HostKind::kMainSurface:
@@ -1197,15 +1292,17 @@ private:
         return nullptr;
     }
 
-    ASurfaceControl* selectHostCandidateLocked(bool preferMainSurface, HostKind& outKind,
-                                               uint64_t& outSeq, int32_t& outLayerId) const {
+    ASurfaceControl* selectHostCandidateLocked(uint64_t generation, bool preferMainSurface,
+                                               HostKind& outKind, uint64_t& outSeq,
+                                               int32_t& outLayerId) const {
         static constexpr HostKind kActiveOrder[3] = {
                 HostKind::kTransitionRoot, HostKind::kJavaHost, HostKind::kMainSurface};
         static constexpr HostKind kDetachedOrder[3] = {
                 HostKind::kMainSurface, HostKind::kTransitionRoot, HostKind::kJavaHost};
         const HostKind* order = preferMainSurface ? kDetachedOrder : kActiveOrder;
         for (int i = 0; i < 3; ++i) {
-            if (ASurfaceControl* host = acquireHostByKindLocked(order[i], outSeq, outLayerId)) {
+            if (ASurfaceControl* host =
+                        acquireHostByKindLocked(generation, order[i], outSeq, outLayerId)) {
                 outKind = order[i];
                 return host;
             }
@@ -1244,7 +1341,7 @@ private:
         uint64_t seq = 0;
         int32_t layerId = -1;
         ASurfaceControl* next =
-                selectHostCandidateLocked(preferMainSurface, nextKind, seq, layerId);
+                selectHostCandidateLocked(generation, preferMainSurface, nextKind, seq, layerId);
         if (!next) {
             if (!hostSurface_) hostRetryCooldown_ = 15;
             return;
@@ -1253,6 +1350,7 @@ private:
         hostFetchedGen_ = generation;
         if (nextKind == HostKind::kTransitionRoot) {
             consumedTransitionSeq_ = seq;
+            consumedTransitionGen_ = generation;
         }
         const bool kindChanged = (nextKind != hostKind_);
         if (next != hostSurface_) {
@@ -1397,6 +1495,7 @@ private:
         uAlphaLoc_ = gles_.getUniformLocation(program_, "uAlpha");
         uCropTopLoc_ = gles_.getUniformLocation(program_, "uCropTop");
         uCropHLoc_ = gles_.getUniformLocation(program_, "uCropH");
+        uBlurLoc_ = gles_.getUniformLocation(program_, "uBlur");
         if (aPosLoc_ < 0 || uTexLoc_ < 0) return false;
 
         eglReady_ = true;
@@ -1511,12 +1610,80 @@ private:
         return true;
     }
 
+    bool probeCaptureValid(uint64_t generation, GLuint tex) {
+        if (!eglReady_ || !tex || !slots_[0].fbo) return false;
+        constexpr int kProbeDim = 8;
+        constexpr float kDimF = 8.f;
+        const float quad[8] = {0.f, 0.f, kDimF, 0.f, 0.f, kDimF, kDimF, kDimF};
+        gles_.bindFramebuffer(GL_FRAMEBUFFER, slots_[0].fbo);
+        gles_.disable(GL_SCISSOR_TEST);
+        gles_.disable(GL_BLEND);
+        gles_.viewport(0, 0, kProbeDim, kProbeDim);
+        gles_.clearColor(0.f, 0.f, 0.f, 0.f);
+        gles_.clear(GL_COLOR_BUFFER_BIT);
+        gles_.useProgram(program_);
+        gles_.uniform2f(uScreenLoc_, kDimF, kDimF);
+        gles_.activeTexture(GL_TEXTURE0);
+        gles_.bindTexture(GL_TEXTURE_EXTERNAL_OES, tex);
+        gles_.uniform1i(uTexLoc_, 0);
+        gles_.uniform1f(uTopYLoc_, 0.f);
+        gles_.uniform1f(uBotYLoc_, kDimF);
+        gles_.uniform1f(uTopCXLoc_, kDimF * 0.5f);
+        gles_.uniform1f(uTopWLoc_, kDimF);
+        gles_.uniform1f(uBotCXLoc_, kDimF * 0.5f);
+        gles_.uniform1f(uBotWLoc_, kDimF);
+        gles_.uniform1f(uRadiusLoc_, 0.f);
+        gles_.uniform1f(uAlphaLoc_, 1.f);
+        gles_.uniform1f(uCropTopLoc_, 0.f);
+        gles_.uniform1f(uCropHLoc_, 1.f);
+        if (uBlurLoc_ >= 0) gles_.uniform1f(uBlurLoc_, 0.f);
+        gles_.enableVertexAttribArray(static_cast<GLuint>(aPosLoc_));
+        gles_.vertexAttribPointer(static_cast<GLuint>(aPosLoc_), 2, GL_FLOAT, GL_FALSE, 0, quad);
+        gles_.drawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        gles_.disableVertexAttribArray(static_cast<GLuint>(aPosLoc_));
+        uint8_t px[kProbeDim * kProbeDim * 4]{};
+        gles_.readPixels(0, 0, kProbeDim, kProbeDim, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        gles_.bindFramebuffer(GL_FRAMEBUFFER, 0);
+        slots_[0].needsFullClear = true;
+        int opaque = 0;
+        int refR = -1, refG = -1, refB = -1;
+        int distinct = 0;
+        uint8_t minR = 255, minG = 255, minB = 255;
+        uint8_t maxR = 0, maxG = 0, maxB = 0;
+        for (int i = 0; i < kProbeDim * kProbeDim; ++i) {
+            const uint8_t r = px[i * 4 + 0];
+            const uint8_t g = px[i * 4 + 1];
+            const uint8_t b = px[i * 4 + 2];
+            const uint8_t a = px[i * 4 + 3];
+            if (a < 200) continue;
+            ++opaque;
+            if (r < minR) minR = r; if (g < minG) minG = g; if (b < minB) minB = b;
+            if (r > maxR) maxR = r; if (g > maxG) maxG = g; if (b > maxB) maxB = b;
+            if (refR < 0) {
+                refR = r; refG = g; refB = b;
+            } else if (std::abs(static_cast<int>(r) - refR) +
+                       std::abs(static_cast<int>(g) - refG) +
+                       std::abs(static_cast<int>(b) - refB) >= 24) {
+                ++distinct;
+            }
+        }
+        const bool valid = opaque >= 48 && distinct >= 4;
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "Genie open probe gen=%llu ok=%d opaque=%d/64 distinct=%d min=(%u,%u,%u) max=(%u,%u,%u)",
+                            static_cast<unsigned long long>(generation), valid ? 1 : 0, opaque,
+                            distinct, minR, minG, minB, maxR, maxG, maxB);
+        return valid;
+    }
+
     void executeCapture(uint64_t generation, void* layerHandle, int32_t srcW, int32_t srcH,
-                        int32_t fboW, int32_t fboH) {
+                        int32_t fboW, int32_t fboH, bool childrenOnly, bool validateOpaque) {
         releaseCaptureTexture();
         if (!initEglOnWorker() || !ensureOutputSlots(fboW, fboH)) {
             decStrongVbase(gui_, layerHandle, &layerHandle);
             return;
+        }
+        for (auto& slot : slots_) {
+            slot.needsFullClear = true;
         }
 
         SpOut composer = gui_.getComposer();
@@ -1544,7 +1711,7 @@ private:
         *reinterpret_cast<int32_t*>(raw + 0x40) = 0;
         raw[0x44] = 0;
         *reinterpret_cast<void**>(raw + 0xc8) = layerHandle;
-        raw[0xd0] = 0;
+        raw[0xd0] = childrenOnly ? 1 : 0;
 
         ScreenCaptureResultsRaw results{};
         auto* r = results.data;
@@ -1606,6 +1773,37 @@ private:
         gles_.texParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         gles_.texParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         gles_.imageTargetTexture2D(GL_TEXTURE_EXTERNAL_OES, img);
+
+        if (validateOpaque) {
+            if (dupFd >= 0) {
+                if (gles_.createSyncKhr && gles_.waitSyncKhr && gles_.destroySyncKhr) {
+                    const EGLint syncAttribs[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, dupFd,
+                                                  EGL_NONE};
+                    EGLSyncKHR capSync =
+                            gles_.createSyncKhr(dpy_, EGL_SYNC_NATIVE_FENCE_ANDROID, syncAttribs);
+                    if (capSync != EGL_NO_SYNC_KHR) {
+                        dupFd = -1;
+                        gles_.waitSyncKhr(dpy_, capSync, 0);
+                        gles_.destroySyncKhr(dpy_, capSync);
+                    }
+                }
+                if (dupFd >= 0) {
+                    close(dupFd);
+                    dupFd = -1;
+                }
+            }
+            if (!probeCaptureValid(generation, tex)) {
+                gles_.deleteTextures(1, &tex);
+                gles_.destroyImageKhr(dpy_, img);
+                display_.ahbRelease(ahb);
+                {
+                    std::lock_guard lock(stateLock_);
+                    openCaptureFailedGen_ = generation;
+                    openCaptureFailedAt_ = std::chrono::steady_clock::now();
+                }
+                return;
+            }
+        }
 
         capAhb_ = ahb;
         capImage_ = img;
@@ -1706,6 +1904,7 @@ private:
             gles_.uniform1f(uAlphaLoc_, g.alpha);
             gles_.uniform1f(uCropTopLoc_, req.cropTop);
             gles_.uniform1f(uCropHLoc_, req.cropH);
+            if (uBlurLoc_ >= 0) gles_.uniform1f(uBlurLoc_, g.blurUv);
             gles_.enableVertexAttribArray(static_cast<GLuint>(aPosLoc_));
             gles_.vertexAttribPointer(static_cast<GLuint>(aPosLoc_), 2, GL_FLOAT, GL_FALSE, 0, quad);
             gles_.drawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -1803,7 +2002,7 @@ private:
             }
             if (cap.pending) {
                 executeCapture(cap.generation, cap.layerHandle, cap.srcWidth, cap.srcHeight,
-                               cap.fboWidth, cap.fboHeight);
+                               cap.fboWidth, cap.fboHeight, cap.childrenOnly, cap.validateOpaque);
             }
             if (ren.pending) {
                 RenderResult res = executeRender(ren);
@@ -1847,6 +2046,13 @@ private:
     bool standaloneForce_{false};
     std::chrono::steady_clock::time_point lastHostRenderAt_{};
     std::chrono::steady_clock::time_point nextStandaloneTick_{};
+    uint64_t openCaptureGen_{0};
+    int openCaptureAttempts_{0};
+    uint64_t openCaptureFailedGen_{0};
+    std::chrono::steady_clock::time_point openCaptureFailedAt_{};
+    std::chrono::steady_clock::time_point openStartAt_{};
+    uint64_t openReadyGen_{0};
+    std::chrono::steady_clock::time_point openReadyAt_{};
 
     std::mutex overlayLock_;
     void* overlaySurface_{nullptr};
@@ -1861,6 +2067,7 @@ private:
     uint64_t reparentedGen_{0};
     uint64_t mainFallbackGen_{0};
     uint64_t consumedTransitionSeq_{0};
+    uint64_t consumedTransitionGen_{0};
     uint32_t hostRetryCooldown_{0};
     mutable std::mutex transitionHostLock_;
     ASurfaceControl* transitionHost_{nullptr};
@@ -1892,6 +2099,7 @@ private:
     GLint uAlphaLoc_{-1};
     GLint uCropTopLoc_{-1};
     GLint uCropHLoc_{-1};
+    GLint uBlurLoc_{-1};
 
     AHardwareBuffer* capAhb_{nullptr};
     EGLImageKHR capImage_{EGL_NO_IMAGE_KHR};
@@ -1971,9 +2179,9 @@ void startGenieCapture(uint64_t generation, const void* appSurface, float source
 bool renderGenieOverlay(void* transaction, uint64_t generation, const void* appSurface,
                         const WindowFrame& appFrame, const GenieWarp& genie,
                         float sourceWidth, float sourceHeight, float screenWidth,
-                        float screenHeight) {
+                        float screenHeight, bool isOpen) {
     return instance().render(transaction, generation, appSurface, appFrame, genie, sourceWidth,
-                             sourceHeight, screenWidth, screenHeight);
+                             sourceHeight, screenWidth, screenHeight, isOpen);
 }
 
 void clearGenieOverlay(void* transaction, uint64_t generation) {

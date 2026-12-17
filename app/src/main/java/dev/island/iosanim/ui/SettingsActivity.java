@@ -96,6 +96,11 @@ public final class SettingsActivity extends Activity implements ModuleApplicatio
                 IslandPrefs.DEFAULT_SPLIT_DURATION_SCALE, 0.5f, 2.0f, 0.05f, "×");
         addSlider(getString(R.string.open_duration_scale), IslandPrefs.KEY_OPEN_DURATION_SCALE,
                 IslandPrefs.DEFAULT_OPEN_DURATION_SCALE, 0.5f, 2.0f, 0.05f, "×");
+        if (Build.VERSION.SDK_INT >= 37) {
+            addSlider(getString(R.string.mini_window_duration_scale),
+                    IslandPrefs.KEY_MINI_WINDOW_DURATION_SCALE,
+                    IslandPrefs.DEFAULT_MINI_WINDOW_DURATION_SCALE, 0.5f, 2.0f, 0.05f, "×");
+        }
         addSlider(getString(R.string.seed_position_percent), IslandPrefs.KEY_SEED_POSITION_PERCENT,
                 IslandPrefs.DEFAULT_SEED_POSITION_PERCENT, IslandPrefs.MIN_SEED_POSITION_PERCENT,
                 IslandPrefs.MAX_SEED_POSITION_PERCENT, 5f, "%");
@@ -111,7 +116,9 @@ public final class SettingsActivity extends Activity implements ModuleApplicatio
         addSlider("胶囊高度", IslandPrefs.KEY_PILL_HEIGHT_DP, profile.pillHeightDp, 20f, 80f, 1f, "dp");
         addChoice("透明度", IslandPrefs.KEY_ALPHA_MODE, IslandPrefs.DEFAULT_ALPHA_MODE,
                 new String[]{"iOS（收拢末段再淡出）", "HyperOS 原生"});
-        addCheck("卡片倾斜效果（类神奇效果）", IslandPrefs.KEY_CARD_TILT, IslandPrefs.DEFAULT_CARD_TILT);
+        addCheck("卡片上岛倾斜效果（类神奇效果）", IslandPrefs.KEY_CARD_TILT, IslandPrefs.DEFAULT_CARD_TILT);
+        addCheck(getString(R.string.open_card_tilt), IslandPrefs.KEY_OPEN_CARD_TILT,
+                IslandPrefs.DEFAULT_OPEN_CARD_TILT);
         addCheck("输出调试日志", IslandPrefs.KEY_LOGGING, IslandPrefs.DEFAULT_LOGGING);
         addRateCurveEditor();
 

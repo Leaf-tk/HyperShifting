@@ -63,43 +63,43 @@ class MiniWindowEntryMotionTest {
     @Test
     fun blurUsesDesktopIntensityAndCompensatesForLeashScale() {
         val motion = MiniWindowEntryMotion
-        assertEquals(19, motion.blurRadius(0f, 100, 590, 1f))
-        assertEquals(39, motion.blurRadius(0f, 200, 590, 1f))
-        assertEquals(39, motion.blurRadius(0f, 100, 590, .5f))
-        assertEquals(150, motion.blurRadius(0f, 200, 1080, .1f))
+        assertEquals(0, motion.blurRadius(0f, 100, 590, 1f))
+        assertEquals(19, motion.blurRadius(.25f, 100, 590, 1f))
+        assertEquals(39, motion.blurRadius(.25f, 200, 590, 1f))
+        assertEquals(39, motion.blurRadius(.25f, 100, 590, .5f))
+        assertEquals(150, motion.blurRadius(.25f, 200, 1080, .1f))
     }
 
     @Test
     fun blurDissolvesAndIsClearedByTheEndOfTheFlight() {
         val motion = MiniWindowEntryMotion
-        assertTrue(motion.blurRadius(0f, 100, 1080, .8f) > motion.blurRadius(.5f, 100, 1080, .8f))
+        assertTrue(motion.blurRadius(.25f, 100, 1080, .8f) > motion.blurRadius(.6f, 100, 1080, .8f))
         assertEquals(0, motion.blurRadius(1f, 200, 1080, .2f))
         assertEquals(0, motion.blurRadius(.5f, 0, 1080, .5f))
         assertEquals(0, motion.blurRadius(.5f, 100, 1080, Float.NaN))
     }
 
     @Test
-    fun suctionFrameSqueezesIntoCapsuleWithoutOvershootingTopAndTapersGenie() {
+    fun suctionFrameKeepsAspectRatioAndConvergesInsideCutout() {
         val start = MiniWindowEntryMotion.Frame(280f, 920f, 720f, 1152f, 48f)
         val hole = MiniWindowEntryMotion.Frame(610f, 82f, 440f, 106f, 53f)
-        val holeTop = hole.y - hole.height * .90f * .5f
-        var sawTapering = false
-        for (i in 1..20) {
-            val phase = i / 20f
+        val holeTop = hole.y - hole.height * .85f * .5f
+        val expectedAspect = start.height / start.width
+        var prevWidth = start.width
+        for (i in 1..18) {
+            val phase = i * .05f
             val res = MiniWindowEntryMotion.suctionFrame(
                 start, hole, phase, 1220f, 333f, MiniWindowEntryMotion.Velocity(400f, -4000f),
-                cardTilt = true,
+                cardTilt = false,
             )
+            assertTrue(!res.genie.active)
             assertTrue(res.genie.topY >= holeTop - .5f)
-            if (phase in .2f..(.65f)) {
-                assertTrue(res.genie.active)
-                assertTrue(res.genie.topWidth < res.genie.botWidth)
-                sawTapering = true
-            }
+            assertEquals(expectedAspect, res.frame.height / res.frame.width, .001f)
+            assertTrue(res.frame.width <= prevWidth + .01f)
+            prevWidth = res.frame.width
         }
-        assertTrue(sawTapering)
-
-        val noTilt = MiniWindowEntryMotion.suctionFrame(start, hole, .4f, 1220f, cardTilt = false)
-        assertTrue(!noTilt.genie.active)
+        val atContact = MiniWindowEntryMotion.suctionFrame(start, hole, MiniWindowEntryMotion.CONTACT, 1220f)
+        assertEquals(hole.x, atContact.frame.x, .5f)
+        assertTrue(atContact.frame.height <= hole.height * .86f)
     }
 }
