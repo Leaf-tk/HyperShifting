@@ -206,6 +206,14 @@ internal object MiniWindowEntryMotion {
         return t * t * (3f - 2f * t)
     }
 
+    fun displayBlurPx(progress: Float, intensity: Int, screenWidth: Int): Float {
+        if (!progress.isFinite() || progress >= 1f || intensity <= 0 || screenWidth <= 0) return 0f
+        val phase = progress.coerceAtLeast(0f)
+        val focus = smooth(0f, .22f, phase) * (1f - smooth(.28f, 1f, phase))
+        val px = (7.5f / 590f) * (1.73205f / .668f) * screenWidth * (intensity / 100f) * focus
+        return px.coerceIn(0f, 96f)
+    }
+
     fun blurRadius(progress: Float, intensity: Int, screenWidth: Int, surfaceScale: Float): Int {
         if (!progress.isFinite() || progress >= 1f || intensity <= 0 || !surfaceScale.isFinite() ||
             surfaceScale <= 0f || screenWidth <= 0

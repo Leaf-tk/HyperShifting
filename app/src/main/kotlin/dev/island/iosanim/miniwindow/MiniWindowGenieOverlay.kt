@@ -4,8 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -19,10 +22,13 @@ import android.view.View
 import android.view.WindowManager
 import dev.island.iosanim.hooks.SystemUiIslandRuntime
 import java.lang.reflect.Method
+import kotlin.math.abs
 
 /**
- * Full-screen AGSL RuntimeShader overlay in SystemUI that renders the curved macOS-Genie
- * S-curve suction funnel for returning mini-windows below `DynamicIslandWindow`.
+ * Trusted, non-interactive overlay in SystemUI that renders either:
+ * 1) a feathered hardware-blurred mini-window card (RenderEffect TileMode.DECAL) so the card,
+ *    top/bottom controls, and outer edges blur smoothly into the sharp background, or
+ * 2) the curved macOS-Genie S-curve suction funnel when tilted mode is enabled.
  */
 internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Host) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -44,14 +50,14 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
         return runCatching {
             ensureCaptureApi()
             val builder = builderCtor!!.newInstance(leash)
-            setFrameScaleMethod?.invoke(builder, 0.75f)
+            setFrameScaleMethod?.invoke(builder, 0.5f)
             setSecureMethod?.invoke(builder, true)
             val args = buildArgsMethod!!.invoke(builder)
             val hardwareBuffer = captureLayersMethod!!.invoke(null, args) ?: return null
             asBitmapMethod!!.invoke(hardwareBuffer) as? Bitmap
         }.onFailure {
             captureUnavailable = true
-            host.log(Log.WARN, "Mini-window ScreenCapture unavailable, falling back to flat suction", it)
+            host.log(Log.WARN, "Mini-window ScreenCapture unavailable, falling back to self-blur", it)
         }.getOrNull()
     }
 
@@ -64,9 +70,25 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
         if (shaderUnavailable || Build.VERSION.SDK_INT < 33) return
         val appContext = context.applicationContext ?: context
         if (Looper.getMainLooper().isCurrentThread) {
-            renderOnMain(appContext, bitmap, warp, blurPx)
+            renderGenieOnMain(appContext, bitmap, warp, blurPx)
         } else {
-            mainHandler.post { renderOnMain(appContext, bitmap, warp, blurPx) }
+            mainHandler.post { renderGenieOnMain(appContext, bitmap, warp, blurPx) }
+        }
+    }
+
+    fun showFeatheredFrame(
+        context: Context,
+        bitmap: Bitmap,
+        frame: MiniWindowEntryMotion.Frame,
+        alpha: Float,
+        blurPx: Float,
+    ) {
+        if (shaderUnavailable || Build.VERSION.SDK_INT < 31) return
+        val appContext = context.applicationContext ?: context
+        if (Looper.getMainLooper().isCurrentThread) {
+            renderFeatheredOnMain(appContext, bitmap, frame, alpha, blurPx)
+        } else {
+            mainHandler.post { renderFeatheredOnMain(appContext, bitmap, frame, alpha, blurPx) }
         }
     }
 
@@ -97,10 +119,25 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
         asBitmapMethod = shbClass.getMethod("asBitmap")
     }
 
-    private fun renderOnMain(context: Context, bitmap: Bitmap, warp: MiniWindowEntryMotion.GenieWarp, blurPx: Float) {
+    private fun renderGenieOnMain(context: Context, bitmap: Bitmap, warp: MiniWindowEntryMotion.GenieWarp, blurPx: Float) {
         if (!ensureOverlayView(context)) return
         val v = view ?: return
-        v.update(bitmap, warp, blurPx)
+        v.updateGenie(bitmap, warp, blurPx)
+        if (v.visibility != View.VISIBLE) {
+            v.visibility = View.VISIBLE
+        }
+    }
+
+    private fun renderFeatheredOnMain(
+        context: Context,
+        bitmap: Bitmap,
+        frame: MiniWindowEntryMotion.Frame,
+        alpha: Float,
+        blurPx: Float,
+    ) {
+        if (!ensureOverlayView(context)) return
+        val v = view ?: return
+        v.updateFeathered(bitmap, frame, alpha, blurPx)
         if (v.visibility != View.VISIBLE) {
             v.visibility = View.VISIBLE
         }
@@ -134,7 +171,18 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                fitInsetsTypes = 0
                 title = "MiniWindowGenieOverlay"
+            }
+            // Mark TRUSTED_OVERLAY + NO_INPUT_CHANNEL + NO_MOVE_ANIMATION so this SystemUI
+            // overlay never creates an input channel and can never trigger untrusted touch blocking.
+            runCatching {
+                val pf = WindowManager.LayoutParams::class.java.getField("privateFlags")
+                pf.setInt(lp, pf.getInt(lp) or 0x20000000 or 0x00000040)
+            }
+            runCatching {
+                val inf = WindowManager.LayoutParams::class.java.getField("inputFeatures")
+                inf.setInt(lp, inf.getInt(lp) or 0x1)
             }
             v.visibility = View.GONE
             windowManager.addView(v, lp)
@@ -142,63 +190,126 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
             true
         }.onFailure {
             shaderUnavailable = true
-            host.log(Log.WARN, "Mini-window Genie overlay window unavailable", it)
+            host.log(Log.WARN, "Mini-window overlay window unavailable", it)
         }.getOrDefault(false)
     }
 
     private inner class GenieCanvasView(context: Context) : View(context) {
-        private val shader = RuntimeShader(GENIE_AGSL)
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var shader: RuntimeShader? = null
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(42, 0, 0, 0)
+        }
+        private val clipPath = Path()
+        private val cardRect = RectF()
         private var currentBitmap: Bitmap? = null
         private var bitmapShader: BitmapShader? = null
         private var warp: MiniWindowEntryMotion.GenieWarp? = null
+        private var featheredFrame: MiniWindowEntryMotion.Frame? = null
+        private var featheredAlpha = 0f
         private var appliedBlur = 0f
 
         init {
             setLayerType(LAYER_TYPE_HARDWARE, null)
         }
 
-        fun update(bitmap: Bitmap, nextWarp: MiniWindowEntryMotion.GenieWarp, blurPx: Float) {
+        fun updateGenie(bitmap: Bitmap, nextWarp: MiniWindowEntryMotion.GenieWarp, blurPx: Float) {
+            featheredFrame = null
+            if (Build.VERSION.SDK_INT >= 33 && shader == null) {
+                shader = RuntimeShader(GENIE_AGSL)
+            }
             if (currentBitmap !== bitmap) {
                 currentBitmap = bitmap
                 val bs = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
                 bitmapShader = bs
-                shader.setInputShader("uTex", bs)
+                shader?.setInputShader("uTex", bs)
             }
             warp = nextWarp
-            if (appliedBlur != 0f) {
-                appliedBlur = 0f
-                setRenderEffect(null)
-            }
+            alpha = 1f
+            applyBlur(blurPx)
             invalidate()
+        }
+
+        fun updateFeathered(
+            bitmap: Bitmap,
+            frame: MiniWindowEntryMotion.Frame,
+            cardAlpha: Float,
+            blurPx: Float,
+        ) {
+            warp = null
+            currentBitmap = bitmap
+            featheredFrame = frame
+            featheredAlpha = cardAlpha.coerceIn(0f, 1f)
+            alpha = featheredAlpha
+            applyBlur(blurPx)
+            invalidate()
+        }
+
+        private fun applyBlur(blurPx: Float) {
+            val target = if (blurPx > 0.5f) blurPx else 0f
+            if (abs(target - appliedBlur) < 0.35f && (target == 0f) == (appliedBlur == 0f)) return
+            appliedBlur = target
+            if (Build.VERSION.SDK_INT >= 31) {
+                setRenderEffect(
+                    if (target > 0f) RenderEffect.createBlurEffect(target, target, Shader.TileMode.DECAL)
+                    else null,
+                )
+            }
         }
 
         fun clear() {
             warp = null
+            featheredFrame = null
+            featheredAlpha = 0f
             currentBitmap = null
             bitmapShader = null
+            alpha = 1f
             if (appliedBlur != 0f) {
                 appliedBlur = 0f
-                setRenderEffect(null)
+                if (Build.VERSION.SDK_INT >= 31) setRenderEffect(null)
             }
         }
 
         override fun onDraw(canvas: Canvas) {
-            val w = warp ?: return
             val bmp = currentBitmap ?: return
+            val f = featheredFrame
+            if (f != null) {
+                if (featheredAlpha <= 0.01f || f.width <= 1f || f.height <= 1f) return
+                val left = f.x - f.width * 0.5f
+                val top = f.y - f.height * 0.5f
+                val right = f.x + f.width * 0.5f
+                val bottom = f.y + f.height * 0.5f
+                cardRect.set(left, top, right, bottom)
+                val r = f.radius.coerceIn(0f, minOf(f.width, f.height) * 0.5f)
+                // Draw a subtle outer drop-shadow halo that blurs together with the card edge.
+                shadowPaint.alpha = (38f * featheredAlpha).toInt().coerceIn(0, 255)
+                canvas.drawRoundRect(left - 6f, top - 2f, right + 6f, bottom + 10f, r + 6f, r + 6f, shadowPaint)
+                clipPath.reset()
+                clipPath.addRoundRect(cardRect, r, r, Path.Direction.CW)
+                paint.shader = null
+                paint.alpha = 255
+                canvas.save()
+                canvas.clipPath(clipPath)
+                canvas.drawBitmap(bmp, null, cardRect, paint)
+                canvas.restore()
+                drawnFrame = true
+                return
+            }
+            val w = warp ?: return
+            val s = shader ?: return
             if (!w.active || w.alpha <= 0f || bitmapShader == null) return
-            shader.setFloatUniform("uTexSize", bmp.width.toFloat(), bmp.height.toFloat())
-            shader.setFloatUniform("uTopY", w.topY)
-            shader.setFloatUniform("uBotY", w.botY)
-            shader.setFloatUniform("uTopCX", w.topCenterX)
-            shader.setFloatUniform("uTopW", w.topWidth)
-            shader.setFloatUniform("uBotCX", w.botCenterX)
-            shader.setFloatUniform("uBotW", w.botWidth)
-            shader.setFloatUniform("uRadius", w.radius)
-            shader.setFloatUniform("uAlpha", w.alpha)
-            shader.setFloatUniform("uCropTop", w.cropTop)
-            shader.setFloatUniform("uCropH", w.cropH)
-            paint.shader = shader
+            s.setFloatUniform("uTexSize", bmp.width.toFloat(), bmp.height.toFloat())
+            s.setFloatUniform("uTopY", w.topY)
+            s.setFloatUniform("uBotY", w.botY)
+            s.setFloatUniform("uTopCX", w.topCenterX)
+            s.setFloatUniform("uTopW", w.topWidth)
+            s.setFloatUniform("uBotCX", w.botCenterX)
+            s.setFloatUniform("uBotW", w.botWidth)
+            s.setFloatUniform("uRadius", w.radius)
+            s.setFloatUniform("uAlpha", w.alpha)
+            s.setFloatUniform("uCropTop", w.cropTop)
+            s.setFloatUniform("uCropH", w.cropH)
+            paint.shader = s
             val left = (minOf(w.topCenterX - w.topWidth * .5f, w.botCenterX - w.botWidth * .5f) - 4f).coerceAtLeast(0f)
             val right = (maxOf(w.topCenterX + w.topWidth * .5f, w.botCenterX + w.botWidth * .5f) + 4f).coerceAtMost(width.toFloat())
             val top = (w.topY - 4f).coerceAtLeast(0f)
@@ -210,8 +321,8 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
         }
     }
 
-    private companion object {
-        const val GENIE_AGSL = """
+    companion object {
+        private const val GENIE_AGSL = """
             uniform shader uTex;
             uniform float2 uTexSize;
             uniform float uTopY;
@@ -225,38 +336,33 @@ internal class MiniWindowGenieOverlay(private val host: SystemUiIslandRuntime.Ho
             uniform float uCropTop;
             uniform float uCropH;
 
+            float roundedBoxSdf(float2 p, float2 b, float r) {
+                float2 q = abs(p) - b + float2(r);
+                return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+            }
+
             half4 main(float2 fragCoord) {
-                if (fragCoord.y < uTopY - 1.5 || fragCoord.y > uBotY + 1.5 || uAlpha <= 0.0) {
-                    return half4(0.0);
-                }
-                float spanY = max(uBotY - uTopY, 1.0);
-                float v = clamp((fragCoord.y - uTopY) / spanY, 0.0, 1.0);
-                float p = pow(max(v, 0.0001), 0.78);
-                float s = p * p * (3.0 - 2.0 * p);
-                float cx = mix(uTopCX, uBotCX, s);
-                float hw = max(0.5 * mix(uTopW, uBotW, s), 1.0);
-                float dx = fragCoord.x - cx;
-                if (abs(dx) > hw + 2.0) return half4(0.0);
-                float ds_dv = 4.68 * pow(max(v, 0.0001), 0.56) * (1.0 - p);
-                float signX = dx < 0.0 ? -1.0 : 1.0;
-                float slope = clamp(ds_dv * (signX * (uBotCX - uTopCX) + 0.5 * (uBotW - uTopW)) / spanY, -6.0, 6.0);
-                float rTop = min(uRadius, min(uTopW, spanY) * 0.5);
-                float rBot = min(uRadius, min(uBotW, spanY) * 0.5);
-                float r = clamp(mix(rTop, rBot, v), 0.0, min(hw, spanY * 0.5));
-                float halfH = 0.5 * spanY;
-                float dy = fragCoord.y - (uTopY + halfH);
-                float qx = abs(dx) - (hw - r);
-                float qy = abs(dy) - (halfH - r);
-                float sdRaw = length(max(float2(qx, qy), 0.0)) + min(max(qx, qy), 0.0) - r;
-                float edgeWeight = smoothstep(-2.0, 2.0, qx - qy);
-                float invScale = mix(1.0, inversesqrt(1.0 + slope * slope), edgeWeight);
-                float edgeAlpha = 1.0 - smoothstep(-0.6, 0.6, sdRaw * invScale);
-                if (edgeAlpha <= 0.0) return half4(0.0);
-                float u = clamp(0.5 + dx / (2.0 * hw), 0.0, 1.0);
-                float texV = clamp(uCropTop + v * uCropH, 0.0, 1.0);
-                half4 col = uTex.eval(float2(u * uTexSize.x, texV * uTexSize.y));
-                float a = edgeAlpha * uAlpha;
-                return half4(col.rgb * a, col.a * a);
+                float h = max(uBotY - uTopY, 1.0);
+                float s = (fragCoord.y - uTopY) / h;
+                if (s < 0.0 || s > 1.0) return half4(0.0);
+                float profile = s * s * (3.0 - 2.0 * s);
+                float cx = mix(uTopCX, uBotCX, profile);
+                float w = max(mix(uTopW, uBotW, profile), 1.0);
+                float halfW = w * 0.5;
+                float u = (fragCoord.x - (cx - halfW)) / w;
+                if (u < 0.0 || u > 1.0) return half4(0.0);
+
+                float effR = min(uRadius, min(halfW, h * 0.5));
+                float2 localP = float2(fragCoord.x - cx, fragCoord.y - (uTopY + h * 0.5));
+                float dist = roundedBoxSdf(localP, float2(halfW, h * 0.5), effR);
+                float mask = 1.0 - smoothstep(-0.75, 0.75, dist);
+                if (mask <= 0.001) return half4(0.0);
+
+                float v = uCropTop + s * uCropH;
+                float2 texCoord = float2(clamp(u, 0.0, 1.0) * uTexSize.x, clamp(v, 0.0, 1.0) * uTexSize.y);
+                half4 color = uTex.eval(texCoord);
+                float a = mask * uAlpha;
+                return half4(color.rgb * a, color.a * a);
             }
         """
     }

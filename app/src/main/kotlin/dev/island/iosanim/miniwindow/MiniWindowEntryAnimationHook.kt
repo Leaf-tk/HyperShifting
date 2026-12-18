@@ -232,7 +232,7 @@ internal class MiniWindowEntryAnimationHook private constructor(
                 islandAlpha.field.setFloat(window, suction.islandAlpha * flight.targetAlpha)
                 shadowAlpha.field.setFloat(window, minOf(shadowAlpha.field.getFloat(window), suction.islandAlpha))
 
-                if (flight.cardTilt && !flight.captureAttempted) {
+                if ((flight.cardTilt || flight.intensity > 0) && !flight.captureAttempted) {
                     flight.captureAttempted = true
                     val leash = blurApi?.resolveLeash(owner)?.first
                     if (leash != null) {
@@ -240,21 +240,31 @@ internal class MiniWindowEntryAnimationHook private constructor(
                     }
                 }
                 val bmp = flight.capturedBitmap
+                val alpha = if (flight.nativeAlpha) minOf(appAlpha.field.getFloat(window), suction.appAlpha)
+                    else flight.startAlpha * suction.appAlpha
                 val usingGenie = ctx != null && bmp != null && suction.genie.active && suction.genie.alpha > 0f
+                val usingFeathered = !usingGenie && ctx != null && bmp != null && flight.intensity > 0 && alpha > 0.01f
                 if (usingGenie) {
                     genieOverlay.showFrame(ctx!!, bmp!!, suction.genie, 0f)
                     if (genieOverlay.isDrawn()) {
                         appAlpha.field.setFloat(window, 0f)
+                        shadowAlpha.field.setFloat(window, 0f)
                         flight.clearBlur()
                     } else {
-                        val alpha = if (flight.nativeAlpha) minOf(appAlpha.field.getFloat(window), suction.appAlpha)
-                            else flight.startAlpha * suction.appAlpha
+                        appAlpha.field.setFloat(window, alpha)
+                    }
+                } else if (usingFeathered) {
+                    val blurPx = MiniWindowEntryMotion.displayBlurPx(phase, flight.intensity, screenWidth.toInt())
+                    genieOverlay.showFeatheredFrame(ctx!!, bmp!!, frame, alpha, blurPx)
+                    if (genieOverlay.isDrawn()) {
+                        appAlpha.field.setFloat(window, 0f)
+                        shadowAlpha.field.setFloat(window, 0f)
+                        flight.clearBlur()
+                    } else {
                         appAlpha.field.setFloat(window, alpha)
                     }
                 } else {
                     if (bmp != null) genieOverlay.hide()
-                    val alpha = if (flight.nativeAlpha) minOf(appAlpha.field.getFloat(window), suction.appAlpha)
-                        else flight.startAlpha * suction.appAlpha
                     appAlpha.field.setFloat(window, alpha)
                     val blur = blurApi
                     if (blur != null && flight.intensity > 0 && !flight.blurFailed) {
